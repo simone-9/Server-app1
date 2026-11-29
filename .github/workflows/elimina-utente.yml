@@ -1,0 +1,38 @@
+name: Elimina account di un utente
+
+# Avviato dall'app (Gestione utenti → Elimina) da Admin o Coordinatore, quando l'app non puo' cancellare da sola l'account da Firebase Authentication.
+# Gli input sono pubblici nel log: contengono SOLO l'ID della richiesta e la conferma, mai indirizzi.
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: 'ID della richiesta di cancellazione'
+        type: string
+        required: true
+      conferma:
+        description: 'Scrivi si per confermare'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elimina-utente
+  cancel-in-progress: false
+
+jobs:
+  elimina:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Cancella l'account
+        run: node scripts/elimina-utente.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RICHIESTA_ID: ${{ inputs.id }}
+          CONFERMA: ${{ inputs.conferma }}
