@@ -1,0 +1,28 @@
+name: Magazzino e mezzi - guasti (notifiche push)
+
+on:
+  schedule:
+    - cron: '2-59/10 * * * *'   # ogni 10 minuti (GitHub puo' ritardare un po' le esecuzioni programmate)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guasti-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Notifica i guasti segnalati su materiali e mezzi
+        run: node scripts/scadenze-push.mjs guasti
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}

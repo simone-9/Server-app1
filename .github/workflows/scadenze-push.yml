@@ -1,0 +1,28 @@
+name: Magazzino e mezzi - scadenze (notifiche push)
+
+on:
+  schedule:
+    - cron: '17 7 * * *'   # una volta al giorno (circa le 8-9 ora italiana)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scadenze-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Notifica le scadenze di materiali e mezzi che entrano in una nuova fascia
+        run: node scripts/scadenze-push.mjs scadenze
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
