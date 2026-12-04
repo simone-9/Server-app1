@@ -1,5 +1,5 @@
 {
- "aggiornato": "2026-12-04T09:46:23.572Z",
+ "aggiornato": "2026-12-04T15:32:23.166Z",
  "note": "Orari in UTC. Dati ARPAV Veneto (CC BY 4.0), automatici e non validati. La pioggia è la cumulata giornaliera dalla mezzanotte solare.",
  "stazioni": {
   "300005751": "Brenta a Barzizza (Bassano del Grappa)",
@@ -17,10 +17,8 @@
  },
  "pluviometri": {
   "300005763": "Castelfranco Veneto (Muson dei Sassi)",
-  "300005808": "Vicenza S. Agostino (Retrone)",
   "300016778": "Padova Voltabarozzo (Bacchiglione)",
   "rest-300000267": "Campodarsego (stazione meteo)",
-  "rest-300000047": "Castelfranco Veneto (stazione meteo)",
-  "rest-300002360": "Vicenza Sant'Agostino (stazione meteo)"
+  "rest-300000047": "Castelfranco Veneto (stazione meteo)"
  }
 }
