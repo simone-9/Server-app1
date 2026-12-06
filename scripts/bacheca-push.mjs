@@ -9,6 +9,8 @@ const MAX_ETA_MS = 24 * 3600 * 1000;
 const MAX_ETA_SVEGLIA_MS = 30 * 60 * 1000;   // una chiamata di attivazione vecchia di più di mezz'ora non fa più suonare la sveglia (arriva come notifica normale)   // gli avvisi più vecchi di un giorno non si notificano (sicurezza dopo un fermo prolungato)
 const compatta = t => String(t || '').replace(/\s+/g, ' ').trim();
 const breve = (t, n) => { const x = compatta(t); return x.length > n ? x.slice(0, n - 1).trim() + '…' : x; };
+// toccando la notifica l'app apre la bacheca con questo avviso in cima (dalla v3.311; le versioni precedenti aprono la pagina iniziale come prima)
+export const urlAvviso = (id) => './?apri=bacheca&avviso=' + encodeURIComponent(String(id || ''));
 const oggiIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());   // AAAA-MM-GG
 
 // Ritorna gli avvisi da notificare e lo stato aggiornato. Funzione pura (provabile senza rete).
@@ -51,7 +53,7 @@ export async function main(opz = {}) {
     const c = a.campi, urgente = c.urgente === true, chiamata = c.chiamata === true, tc = Date.parse(c.creato || '');
     const allarme = chiamata && (isNaN(tc) || (opz.ora || Date.now()) - tc <= MAX_ETA_SVEGLIA_MS);
     try {
-      const e = await inviaPush({ titolo: (chiamata ? 'CHIAMATA DI ATTIVAZIONE · ' : urgente ? 'URGENTE · ' : 'Nuovo avviso · ') + breve(c.titolo, 80), testo: breve(c.testo, 140), tag: 'bacheca-' + a.id, icona: chiamata || urgente ? '🚨' : '📌', allarme, urgente, avvisoId: a.id }, Object.assign({}, opz, { escludiEmail: [c.creatoEmail] }));
+      const e = await inviaPush({ titolo: (chiamata ? 'CHIAMATA DI ATTIVAZIONE · ' : urgente ? 'URGENTE · ' : 'Nuovo avviso · ') + breve(c.titolo, 80), testo: breve(c.testo, 140), tag: 'bacheca-' + a.id, icona: chiamata || urgente ? '🚨' : '📌', allarme, urgente, avvisoId: a.id, url: urlAvviso(a.id) }, Object.assign({}, opz, { escludiEmail: [c.creatoEmail] }));
       console.log(`Push avviso «${breve(c.titolo, 40)}»: ${e.inviati}/${e.dispositivi} dispositivi, ${e.rimossi} rimossi`);
       inviate++;
     } catch (e) {
@@ -68,7 +70,7 @@ export async function main(opz = {}) {
     for (const a of daSoll) {
       const c = a.campi, risp = hannoRisposto(risposte, a.id), allarme = ora - Date.parse(c.creato) <= SOLLECITO_SVEGLIA_MS;
       try {
-        const e = await inviaPush({ titolo: 'CHIAMATA DI ATTIVAZIONE · NON HAI ANCORA RISPOSTO · ' + breve(c.titolo, 60), testo: breve(c.testo, 120) || 'Apri l\'app e rispondi «Ci sono» o «Non ci sono».', tag: 'bacheca-' + a.id, icona: '🚨', allarme, urgente: true, avvisoId: a.id }, Object.assign({}, opz, { escludiEmail: risp.concat([c.creatoEmail]) }));
+        const e = await inviaPush({ titolo: 'CHIAMATA DI ATTIVAZIONE · NON HAI ANCORA RISPOSTO · ' + breve(c.titolo, 60), testo: breve(c.testo, 120) || 'Apri l\'app e rispondi «Ci sono» o «Non ci sono».', tag: 'bacheca-' + a.id, icona: '🚨', allarme, urgente: true, avvisoId: a.id, url: urlAvviso(a.id) }, Object.assign({}, opz, { escludiEmail: risp.concat([c.creatoEmail]) }));
         console.log(`Sollecito chiamata «${breve(c.titolo, 40)}»: ${e.inviati}/${e.dispositivi} dispositivi (hanno già risposto ${risp.length})`);
         sollecitati.push(a.id); solleciti++;
       } catch (e) { errori++; console.log('::error::Sollecito non inviato: ' + e.message); }
