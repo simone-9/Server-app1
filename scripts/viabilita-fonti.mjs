@@ -4,6 +4,7 @@
 //    ATTENZIONE: il formato del feed Waze qui sotto (alerts[].uuid/type/subtype/street/location{x,y}/pubMillis) e' quello consueto dei feed Waze for Cities,
 //    ma non e' stato provato su un feed reale: alla prima attivazione va controllato (prove/viabilita.test.mjs usa un esempio inventato).
 // Le segnalazioni non diventano mai punti della mappa da sole: le conferma la sala. Le proposte non confermate scadono dopo «scadenzaOre».
+// Le confermate che la fonte non mostra piu' (da oltre 30 minuti) ricevono nonPiuInFonte=<data>: l'app avvisa la sala, che decide se chiuderle.
 // Gira su GitHub Actions (.github/workflows/viabilita.yml). Senza segreto FIREBASE_SERVICE_ACCOUNT, o a modulo spento, non fa nulla.
 import { chiaveServizio, leggiCollezione, aggiornaCampi } from './push.mjs';
 
@@ -44,10 +45,12 @@ export function unisci(esistenti, viste, fontiLette, ora, scadenzaOre) {
   for (const v of viste) {
     const e = per.get(v.id);
     if (!e) scrivi.push({ id: v.id, campi: Object.assign({}, v, { id: undefined, stato: 'proposta', ts: v.ts || adesso, visto: adesso, creatoDa: 'Fonte ' + (v.fonte === 'waze' ? 'Waze' : 'TomTom'), inviaWaze: false }) });
-    else scrivi.push({ id: v.id, campi: { visto: adesso } });
+    else scrivi.push({ id: v.id, campi: e.nonPiuInFonte ? { visto: adesso, nonPiuInFonte: '' } : { visto: adesso } });   // ricomparsa: si toglie l'avviso
   }
   for (const [id, e] of per) {   // proposte di una fonte letta con successo e non piu' presenti: scadute dopo scadenzaOre
     if (!idVisti.has(id) && e.stato === 'proposta' && fontiLette.has(e.fonte) && ora - Date.parse(e.visto || e.ts || 0) > scadenzaOre * 3600000) scrivi.push({ id, campi: { stato: 'scaduta', scadutaIl: adesso } });
+    // confermate dalla sala e sparite dalla fonte da piu' di 30 minuti: solo un avviso (nonPiuInFonte), la chiusura resta finche' la sala non preme «Risolta»
+    else if (!idVisti.has(id) && e.stato === 'confermata' && !e.nonPiuInFonte && fontiLette.has(e.fonte) && e.visto && ora - Date.parse(e.visto) > 30 * 60000) scrivi.push({ id, campi: { nonPiuInFonte: adesso } });
   }
   return scrivi;
 }
@@ -80,7 +83,7 @@ export async function main(opz = {}) {
   const scrivi = unisci(esistenti, viste, lette, ora, conf.scadenzaOre);
   for (const s of scrivi) await aggiornaCampi('moduli_dati/viabilita/segnalazioni', s.id, s.campi, o);
   const nuove = scrivi.filter(s => s.campi.stato === 'proposta').length;
-  console.log(`Viabilita': ${viste.length} segnalazioni dalle fonti, ${nuove} nuove, ${scrivi.filter(s => s.campi.stato === 'scaduta').length} scadute.`);
+  console.log(`Viabilita': ${viste.length} segnalazioni dalle fonti, ${nuove} nuove, ${scrivi.filter(s => s.campi.stato === 'scaduta').length} scadute, ${scrivi.filter(s => s.campi.nonPiuInFonte).length} confermate non piu' nelle fonti.`);
   if (errori) process.exitCode = 1;
   return { viste: viste.length, nuove, errori };
 }

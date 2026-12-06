@@ -26,7 +26,14 @@ const per = Object.fromEntries(sc.map(s => [s.id, s.campi]));
 assert.equal(per.tomtom_a1.stato, undefined, 'una segnalazione gia confermata non cambia stato'); assert.equal(per.tomtom_a1.visto, new Date(ora).toISOString());
 assert.equal(per.tomtom_a2.stato, 'proposta'); assert.equal(per.tomtom_a2.inviaWaze, false); assert.equal(per.tomtom_a2.creatoDa, 'Fonte TomTom');
 assert.equal(per.tomtom_old.stato, 'scaduta', 'proposta vecchia non piu vista: scade'); assert.equal(per.tomtom_rec, undefined, 'proposta recente non piu vista: resta');
-assert.equal(per.waze_x, undefined, 'fonte non letta: non si scade'); assert.equal(per.sq1, undefined, 'segnalazioni della squadra non scadono da sole');
+assert.equal(per.waze_x, undefined, 'fonte non letta: non si scade');
+// ---- confermate sparite dalla fonte: avviso nonPiuInFonte dopo 30 minuti, tolto se ricompaiono
+{ const es2 = [{ id: 'tomtom_c1', campi: { stato: 'confermata', fonte: 'tomtom', visto: m(45) } }, { id: 'tomtom_c2', campi: { stato: 'confermata', fonte: 'tomtom', visto: m(10) } }, { id: 'tomtom_c3', campi: { stato: 'confermata', fonte: 'tomtom', visto: m(90), nonPiuInFonte: m(60) } }, { id: 'waze_c4', campi: { stato: 'confermata', fonte: 'waze', visto: m(90) } }, { id: 'tomtom_a2', campi: { stato: 'confermata', fonte: 'tomtom', visto: m(90), nonPiuInFonte: m(60) } }, { id: 'tomtom_r', campi: { stato: 'risolta', fonte: 'tomtom', visto: m(900) } }];
+  const p2 = Object.fromEntries(unisci(es2, v, new Set(['tomtom']), ora, 6).map(s => [s.id, s.campi]));
+  assert.equal(p2.tomtom_c1.nonPiuInFonte, new Date(ora).toISOString(), 'confermata sparita da 45 min: avviso'); assert.equal(p2.tomtom_c1.stato, undefined, 'lo stato non cambia');
+  assert.equal(p2.tomtom_c2, undefined, 'sparita da 10 min: ancora niente'); assert.equal(p2.tomtom_c3, undefined, 'avviso gia scritto: non si riscrive');
+  assert.equal(p2.waze_c4, undefined, 'fonte non letta: niente avviso'); assert.equal(p2.tomtom_r, undefined, 'risolte non toccate');
+  assert.equal(p2.tomtom_a2.nonPiuInFonte, '', 'ricomparsa: avviso tolto'); } assert.equal(per.sq1, undefined, 'segnalazioni della squadra non scadono da sole');
 // ---- feed CIFS
 const S = (id, c) => ({ id, campi: Object.assign({ stato: 'confermata', tipo: 'chiusa', inviaWaze: true, fonte: 'manuale', strada: 'Via Roma', titolo: 'Sottopasso chiuso', polilinea: '45.510000 11.860000 45.511000 11.861000', confermataIl: m(20), ts: m(25) }, c) });
 const f = costruisciFeed([S('ok1', {}), S('no-flag', { inviaWaze: false }), S('no-tratto', { polilinea: '' }), S('no-via', { strada: '' }), S('corto', { polilinea: '45.5100 11.8600 45.5100 11.8601' }), S('waze', { fonte: 'waze' }), S('proposta', { stato: 'proposta' }), S('acqua', { tipo: 'acqua' })], ora);
