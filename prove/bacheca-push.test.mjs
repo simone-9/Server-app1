@@ -35,4 +35,5 @@ let out = await main({ env, fetch: fetchF, ora, oggi });
 assert.equal(out.solleciti, 1); assert.deepEqual(sent.map(x => x.token).sort(), ['tok-b@x.it', 'tok-d@x.it'], 'solo chi non ha risposto, escluso il creatore');
 assert.match(sent[0].data.titolo, /NON HAI ANCORA RISPOSTO/); assert.equal(sent.find(x => x.token === 'tok-d@x.it').data.tipo, 'allarme', 'entro la prima ora suona la sveglia sull\'app Android');
 assert.ok(JSON.stringify(scritti).includes('c35'), 'sollecito ricordato');
+assert.equal(sent[0].data.url, './?apri=bacheca&avviso=c35', 'la notifica apre la bacheca su questo avviso');
 console.log('BACHECA PUSH OK');
