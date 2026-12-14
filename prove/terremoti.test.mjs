@@ -80,9 +80,8 @@ const rete = (statoFonteDoc) => async (url, init = {}) => {
   if (url.includes('oauth2')) return ok({ access_token: 't' });
   if (url.includes('fcm.googleapis')) { sent.push(JSON.parse(init.body).message); return ok({}); }
   if (init.method === 'PATCH') { scritti.push({ url, body: JSON.parse(init.body) }); return ok({}); }
-  if (url.includes('moduli_dati/terremoti/config')) return ok({ documents: [{ name: '.../impostazioni', fields: { prova: B(true), emailProva: S('a@x.it') } }] });
-  if (url.includes('moduli_dati/terremoti/eventi')) return ok({});
-  if (url.includes('moduli_dati/terremoti/stato')) return ok(statoFonteDoc ? { documents: [{ name: '.../fonte', fields: statoFonteDoc }] } : {});
+  if (url.includes('/terremoti_eventi')) return ok({});
+  if (url.includes('/impostazioni?')) return ok({ documents: [{ name: '.../impostazioni/terremoti', fields: { prova: B(true), emailProva: S('a@x.it') } }].concat(statoFonteDoc ? [{ name: '.../impostazioni/terremoti_fonte', fields: statoFonteDoc }] : []) });
   if (url.includes('/ruoli')) return ok({ documents: ['a@x.it', 'b@x.it'].map((e, i) => ({ name: '.../ruoli/' + e, fields: { role: S(i ? 'Coordinatore' : 'Admin') } })) });
   if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map((e) => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
   throw new Error('url non previsto ' + url);
@@ -90,8 +89,8 @@ const rete = (statoFonteDoc) => async (url, init = {}) => {
 let out = await main({ env, fetch: rete(), ora, leggi: async () => feed });
 assert.equal(out.avvisi, 1); assert.deepEqual(sent.map((x) => x.token), ['tok-a@x.it'], 'prova: solo a emailProva');
 assert.match(sent[0].data.titolo, /^PROVA · Terremoto M 2,8/);
-assert.ok(scritti.some((x) => x.url.includes('eventi/41000001') && x.body.fields.notificato.integerValue === '1'), 'evento salvato come avvisato');
-assert.ok(scritti.some((x) => x.url.includes('stato/fonte')));
+assert.ok(scritti.some((x) => x.url.includes('terremoti_eventi/41000001') && x.body.fields.notificato.integerValue === '1'), 'evento salvato come avvisato');
+assert.ok(scritti.some((x) => x.url.includes('impostazioni/terremoti_fonte')));
 // fonte giu' da 20 minuti: avviso agli Admin
 sent.length = 0; scritti.length = 0;
 out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); } });
