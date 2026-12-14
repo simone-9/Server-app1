@@ -2,6 +2,7 @@
 // Gira su GitHub Actions (.github/workflows/bacheca-push.yml) ogni pochi minuti: legge la raccolta Firestore «bacheca_avvisi» con l'account di servizio,
 // manda una push a tutti i dispositivi registrati (tranne a quelli di chi ha pubblicato l'avviso) e ricorda in «impostazioni/bacheca_push» quali avvisi ha già notificato.
 // Le chiamate di attivazione ricevono un solo sollecito, dopo 30 minuti, verso chi non ha ancora risposto (con la sveglia entro la prima ora).
+// Chi ha risposto «Ci sono» e dopo 10 minuti non ha ancora segnalato «Sono partito» / «Arrivo tra…» né è stato accreditato riceve un promemoria (una volta sola, solo lui).
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
 import { inviaPush, chiaveServizio, leggiCollezione, scriviDocumento } from './push.mjs';
 
@@ -42,6 +43,22 @@ export function hannoRisposto(risposte, avvisoId) {
   return [...new Set((risposte || []).filter(r => (r.campi || {}).avvisoId === avvisoId).map(r => String((r.campi || {}).utente || '').toLowerCase()).filter(Boolean))];
 }
 
+// Promemoria di partenza: «Ci sono» da almeno 10 minuti (e da meno di 3 ore), senza stato di viaggio e senza accreditamento, una sola volta per avviso e utente.
+export const PARTENZA_DOPO_MS = 10 * 60 * 1000, PARTENZA_ENTRO_MS = 3 * 3600 * 1000;
+export function daSollecitarePartenza(avvisi, risposte, stato, ora = Date.now(), oggi = oggiIso()) {
+  const gia = new Set(Array.isArray(stato && stato.partenzaSollecitati) ? stato.partenzaSollecitati : []);
+  const chiamate = new Map(avvisi.filter(a => { const c = a.campi || {}; return c.chiamata === true && c.titolo && !(c.scade && String(c.scade) < oggi); }).map(a => [a.id, a]));
+  const per = new Map();
+  for (const r of risposte || []) {
+    const c = r.campi || {}, a = chiamate.get(c.avvisoId), em = String(c.utente || '').toLowerCase(), t = Date.parse(c.ts || '');
+    if (!a || !em || c.risposta !== 'si' || c.stato || c.accreditato === true || isNaN(t)) continue;
+    if (ora - t < PARTENZA_DOPO_MS || ora - t > PARTENZA_ENTRO_MS || gia.has(a.id + '__' + em)) continue;
+    if (!per.has(a.id)) per.set(a.id, { avviso: a, email: [] });
+    per.get(a.id).email.push(em);
+  }
+  return [...per.values()];
+}
+
 export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Push NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
@@ -65,8 +82,9 @@ export async function main(opz = {}) {
   const ora = opz.ora || Date.now(), sollecitati = (Array.isArray(stato && stato.sollecitati) ? stato.sollecitati : []).filter(id => avvisi.some(a => a.id === id));
   let solleciti = 0;
   const daSoll = primo ? [] : daSollecitare(avvisi, notificati, stato, ora, opz.oggi);
+  const haRisposte = !primo && avvisi.some(a => (a.campi || {}).chiamata === true);
+  const risposte = (daSoll.length || haRisposte) ? ((await leggiCollezione('bacheca_risposte', opz)) || []) : [];
   if (daSoll.length) {
-    const risposte = (await leggiCollezione('bacheca_risposte', opz)) || [];
     for (const a of daSoll) {
       const c = a.campi, risp = hannoRisposto(risposte, a.id), allarme = ora - Date.parse(c.creato) <= SOLLECITO_SVEGLIA_MS;
       try {
@@ -76,10 +94,22 @@ export async function main(opz = {}) {
       } catch (e) { errori++; console.log('::error::Sollecito non inviato: ' + e.message); }
     }
   }
-  if (primo || inviate || errori || solleciti || !stato || (stato.notificati || []).length !== notificati.length || (stato.sollecitati || []).length !== sollecitati.length) await scriviDocumento('impostazioni', 'bacheca_push', { notificati, sollecitati, aggiornato: new Date().toISOString() }, opz);
+  // promemoria di partenza a chi ha detto «Ci sono» e non si è ancora mosso
+  const partenzaSoll = (Array.isArray(stato && stato.partenzaSollecitati) ? stato.partenzaSollecitati : []).filter(k => avvisi.some(a => k.startsWith(a.id + '__')));
+  let promemoria = 0;
+  const daPart = (primo || !haRisposte) ? [] : daSollecitarePartenza(avvisi, risposte, stato, ora, opz.oggi);
+  for (const { avviso: a, email } of daPart) {
+    const c = a.campi;
+    try {
+      const e = await inviaPush({ titolo: 'HAI RISPOSTO «CI SONO» · PARTI VERSO LA SEDE', testo: 'Apri l\'app e tocca «Sono partito» oppure «Arrivo tra…»: ' + breve(c.titolo, 60), tag: 'bacheca-' + a.id, icona: '🚨', allarme: false, urgente: true, avvisoId: a.id, url: urlAvviso(a.id) }, Object.assign({}, opz, { soloEmail: email }));
+      console.log(`Promemoria di partenza «${breve(c.titolo, 40)}»: ${email.length} volontari, ${e.inviati}/${e.dispositivi} dispositivi`);
+      email.forEach(em => partenzaSoll.push(a.id + '__' + em)); promemoria += email.length;
+    } catch (e) { errori++; console.log('::error::Promemoria di partenza non inviato: ' + e.message); }
+  }
+  if (primo || inviate || errori || solleciti || promemoria || (stato && (stato.partenzaSollecitati || []).length !== partenzaSoll.length) || !stato || (stato.notificati || []).length !== notificati.length || (stato.sollecitati || []).length !== sollecitati.length) await scriviDocumento('impostazioni', 'bacheca_push', { notificati, sollecitati, partenzaSollecitati: partenzaSoll, aggiornato: new Date().toISOString() }, opz);
   console.log(primo ? `Primo avvio: ${notificati.length} avvisi esistenti registrati, nessuna notifica.` : `Avvisi nuovi: ${invia.length}, notifiche inviate: ${inviate}.`);
   if (errori) process.exitCode = 1;
-  return { inviate, errori, primo, solleciti };
+  return { inviate, errori, primo, solleciti, promemoria };
 }
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) await main();
