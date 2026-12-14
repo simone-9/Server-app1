@@ -11,6 +11,7 @@ Ogni gruppo ha i suoi dati sotto `gruppi/<codice>/…`: tutti gli script leggono
 | Pulizia delle esecuzioni di GitHub Actions più vecchie di 24 ore (ogni 6 ore) | `pulizia-esecuzioni.yml` | `scripts/pulizia-esecuzioni.mjs` |
 | Revisione del testo del rapporto di intervento («Migliora il testo», con Groq; avviata dall'app) | `rapporto-ai.yml` | `scripts/rapporto-ai.mjs` |
 | Lettura del bollettino CFD Veneto | `monitor-allerte.yml` | `monitor-allerte/monitor_allerte.py` |
+| Terremoti entro 20 km (INGV, ogni 5 minuti): avviso alla sala, mai azioni automatiche; impostazioni dal modulo «Terremoti» | `terremoti.yml` | `scripts/terremoti.mjs` |
 | Eliminazione degli account di un gruppo cancellato da Firebase Authentication (avviata dall'app dal super admin, o a mano) | `elimina-account.yml` | `scripts/elimina-account.mjs` |
 | Osservatorio, archivio, analisi (specifici del Brenta) | `osservatorio-*.yml`, `analisi-*.yml` | `scripts/…` |
 
