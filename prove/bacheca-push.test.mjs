@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-const { daNotificare, daSollecitare, hannoRisposto, SOLLECITO_DOPO_MS } = await import('../scripts/bacheca-push.mjs');
+const { daNotificare, daSollecitare, daSollecitarePartenza, hannoRisposto, SOLLECITO_DOPO_MS } = await import('../scripts/bacheca-push.mjs');
 const ora = Date.parse('2026-11-09T18:00:00Z'), m = (min) => new Date(ora - min * 60000).toISOString(), oggi = '2026-11-09';
 const A = (id, c) => ({ id, campi: Object.assign({ titolo: 'Avviso ' + id, testo: 't', creato: m(1) }, c) });
 // notifiche nuove: invariato
@@ -36,4 +36,30 @@ assert.equal(out.solleciti, 1); assert.deepEqual(sent.map(x => x.token).sort(), 
 assert.match(sent[0].data.titolo, /NON HAI ANCORA RISPOSTO/); assert.equal(sent.find(x => x.token === 'tok-d@x.it').data.tipo, 'allarme', 'entro la prima ora suona la sveglia sull\'app Android');
 assert.ok(JSON.stringify(scritti).includes('c35'), 'sollecito ricordato');
 assert.equal(sent[0].data.url, './?apri=bacheca&avviso=c35', 'la notifica apre la bacheca su questo avviso');
+// --- promemoria di partenza: «Ci sono» da 10 min a 3 h, senza stato né accreditamento, una volta
+const R = (u, c) => ({ id: 'c35__' + u, campi: Object.assign({ avvisoId: 'c35', utente: u, risposta: 'si', ts: m(15) }, c) });
+const rr = [R('a@x.it'), R('b@x.it', { ts: m(5) }), R('c@x.it', { stato: 'partito' }), R('d@x.it', { accreditato: true }), R('e@x.it', { risposta: 'no' }), R('f@x.it', { ts: m(250) }), R('g@x.it', { ts: undefined }), R('H@x.it')];
+let pp = daSollecitarePartenza(avvisi, rr, { partenzaSollecitati: [] }, ora, oggi);
+assert.deepEqual(pp.map(x => x.avviso.id), ['c35']); assert.deepEqual(pp[0].email.sort(), ['a@x.it', 'h@x.it'], 'solo chi non si è mosso, da 10 min a 3 h');
+assert.deepEqual(daSollecitarePartenza(avvisi, rr, { partenzaSollecitati: ['c35__a@x.it', 'c35__h@x.it'] }, ora, oggi), [], 'una volta sola');
+assert.deepEqual(daSollecitarePartenza([A('n', { creato: m(30) })], [R('a@x.it', { avvisoId: 'n' })], null, ora, oggi), [], 'solo per le chiamate');
+// main con rete finta
+sent.length = 0; scritti.length = 0;
+const fetchP = async (url, init = {}) => {
+  const ok = (j) => ({ ok: true, status: 200, json: async () => j, text: async () => JSON.stringify(j) });
+  if (url.includes('oauth2')) return ok({ access_token: 't' });
+  if (url.includes('fcm.googleapis')) { sent.push(JSON.parse(init.body).message); return ok({}); }
+  if (init.method === 'PATCH') { scritti.push(JSON.parse(init.body)); return ok({}); }
+  if (url.includes('/bacheca_avvisi')) return ok({ documents: [{ name: '.../bacheca_avvisi/c35', fields: { titolo: S('Allagamento'), testo: S('x'), chiamata: B(true), urgente: B(true), creato: S(m(12)), creatoEmail: S('cre@x.it') } }] });
+  if (url.includes('/impostazioni')) return ok({ documents: [{ name: '.../impostazioni/bacheca_push', fields: { notificati: ARR(['c35']), sollecitati: ARR([]) } }] });
+  if (url.includes('/bacheca_risposte')) return ok({ documents: [
+    { name: '.../bacheca_risposte/c35__a', fields: { avvisoId: S('c35'), utente: S('a@x.it'), risposta: S('si'), ts: S(m(11)) } },
+    { name: '.../bacheca_risposte/c35__b', fields: { avvisoId: S('c35'), utente: S('b@x.it'), risposta: S('si'), ts: S(m(11)), stato: S('partito') } }] });
+  if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
+  throw new Error('url non previsto ' + url);
+};
+out = await main({ env, fetch: fetchP, ora, oggi });
+assert.equal(out.promemoria, 1); assert.deepEqual(sent.map(x => x.token), ['tok-a@x.it'], 'solo a chi non è partito');
+assert.match(sent[0].data.titolo, /PARTI VERSO LA SEDE/); assert.equal(sent[0].data.tipo, undefined, 'niente sveglia');
+assert.ok(JSON.stringify(scritti).includes('c35__a@x.it'), 'promemoria ricordato');
 console.log('BACHECA PUSH OK');
