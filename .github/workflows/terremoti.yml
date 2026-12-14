@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
-      # Fonte dei dati: INGV, servizio FDSN «event» (licenza CC BY 4.0). Impostazioni dal modulo «Terremoti» dell'app.
+      # Fonte dei dati: INGV, servizio FDSN «event» (licenza CC BY 4.0). Impostazioni dalla dashboard dell'app (Admin): impostazioni/terremoti.
       - name: Controlla i terremoti vicini e avvisa la sala
         run: node scripts/terremoti.mjs ${{ inputs.messaggio_prova && 'prova' || '' }}
         env:

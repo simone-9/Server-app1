@@ -7,11 +7,10 @@
 //   3 = da «emergenza» (4,5)        -> in piu' propone di valutare emergenza e chiamata volontari (con conferma di una persona)
 // Il primo dato INGV puo' essere sbagliato (es. «terremoto fantasma» di Latina, 17/02/2025): le fasce 2 e 3 aspettano il controllo successivo
 // (circa 5 minuti) prima di avvisare; se l'evento viene rivisto o cancellato dal catalogo, parte un avviso di correzione.
-// Impostazioni scritte dall'app (modulo «Terremoti»): moduli_dati/terremoti/config/impostazioni. Eventi: moduli_dati/terremoti/eventi/<id INGV>.
-// Stato della fonte: moduli_dati/terremoti/stato/fonte. Modalita' PROVA (predefinita): avvisi solo a emailProva, se vuota agli Admin.
+// Impostazioni scritte dall'app (dashboard, solo Admin): impostazioni/terremoti. Eventi: terremoti_eventi/<id INGV>.
+// Stato della fonte: impostazioni/terremoti_fonte. Modalita' PROVA (predefinita): avvisi solo a emailProva, se vuota agli Admin.
 import { inviaPush, chiaveServizio, leggiCollezione, aggiornaCampi } from './push.mjs';
 
-const COLL = 'moduli_dati/terremoti';
 export const PREDEFINITI = { lat: 45.4817, lon: 11.85, raggioKm: 20, magMin: 2.5, magEpisodio: 3.5, magEmergenza: 4.5, prova: true, emailProva: '', soc: false, notte: true, fonteMin: 15, attivo: true };
 const ATTESA_FASCE_ALTE_MS = 4 * 60000;     // fasce 2 e 3: si avvisa solo dopo averle riviste almeno un controllo dopo (esecuzioni a 5 minuti)
 const FINESTRA_ORE = 24;                    // si chiedono all'INGV gli eventi delle ultime 24 ore (cosi' si vedono anche le revisioni)
@@ -154,12 +153,12 @@ export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Terremoti: avvisi NON attivi, manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now();
-  const raccolta = async (nome) => (await leggiCollezione(`${COLL}/${nome}`, opz)) || [];
-  const cfg = configurazione(((await raccolta('config')).find((x) => x.id === 'impostazioni') || {}).campi);
+  const impo = (await leggiCollezione('impostazioni', opz)) || [], doc = (id) => (impo.find((x) => x.id === id) || {}).campi || null;
+  const cfg = configurazione(doc('terremoti'));
   if (!cfg.attivo) { console.log('Controllo terremoti spento dalle impostazioni.'); return { spento: true }; }
   const ruoli = (await leggiCollezione('ruoli', opz)) || [];
-  const salvati = Object.fromEntries((await raccolta('eventi')).map((x) => [x.id, x.campi]));
-  const precFonte = ((await raccolta('stato')).find((x) => x.id === 'fonte') || {}).campi || null;
+  const salvati = Object.fromEntries(((await leggiCollezione('terremoti_eventi', opz)) || []).map((x) => [x.id, x.campi]));
+  const precFonte = doc('terremoti_fonte');
   let feed = [], ok = true;
   try { feed = await (opz.leggi || leggiIngv)(cfg, ora, opz.fetch || fetch); } catch (e) { ok = false; console.log('::warning::Terremoti: fonte INGV non letta: ' + e.message); }
   const r = elabora(feed, salvati, cfg, ora, ok);
@@ -174,18 +173,18 @@ export async function main(opz = {}) {
     if (await spedisci(m, 'sala')) inviati++;
     else { const w = r.scritture.find((s) => s.id === a.e.id); if (w) { delete w.campi.notificato; delete w.campi.magNotificata; if (a.tipo === 'cancellato') delete w.campi.annullato; } }   // si riprova al prossimo controllo
   }
-  for (const w of r.scritture) await aggiornaCampi(`${COLL}/eventi`, w.id, w.campi, opz);
+  for (const w of r.scritture) await aggiornaCampi('terremoti_eventi', w.id, w.campi, opz);
   const sf = statoFonte(precFonte, ok, cfg, ora);
   if (sf.avviso === 'ferma') await spedisci({ titolo: 'Monitor terremoti fermo', testo: `L'INGV non risponde da oltre ${cfg.fonteMin} minuti: gli avvisi terremoto non sono affidabili. Controlla su terremoti.ingv.it.`, tag: 'terremoto-fonte-ferma', icona: '⚠️', urgente: false }, 'admin');
   if (sf.avviso === 'ripristinata') await spedisci({ titolo: 'Monitor terremoti di nuovo attivo', testo: 'La lettura dei dati INGV è ripresa.', tag: 'terremoto-fonte-ok', icona: '✅', urgente: false }, 'admin');
-  await aggiornaCampi(`${COLL}/stato`, 'fonte', sf.campi, opz);
+  await aggiornaCampi('impostazioni', 'terremoti_fonte', sf.campi, opz);
   console.log(`Eventi nel raggio: ${r.scritture.length}, avvisi: ${r.avvisi.length}, inviati: ${inviati}, fonte ${ok ? 'ok' : 'NON letta'}${cfg.prova ? ' (modalità PROVA)' : ''}.`);
   return { ok, avvisi: r.avvisi.length, inviati };
 }
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
   if (process.argv[2] === 'prova') {   // messaggio di prova ai destinatari della modalita' prova
-    const cfg = configurazione(((await leggiCollezione(`${COLL}/config`) || []).find((x) => x.id === 'impostazioni') || {}).campi);
+    const cfg = configurazione(((await leggiCollezione('impostazioni')) || []).find((x) => x.id === 'terremoti')?.campi);
     const ruoli = (await leggiCollezione('ruoli')) || [];
     const x = await inviaPush({ titolo: 'PROVA · Terremoto M 3,0 a 10 km da Curtarolo', testo: 'Messaggio di prova del monitor terremoti. Nessun evento reale.', tag: 'terremoto-prova', icona: '🌍' }, { soloEmail: indirizzi(Object.assign({}, cfg, { prova: true }), ruoli) });
     console.log('Prova inviata: ' + JSON.stringify(x));
