@@ -85,13 +85,36 @@ export function messaggio(e, tipo, cfg) {
 
 // Cuore delle decisioni. feed = eventi letti dall'INGV (gia' filtrati per tipo), salvati = { id: campi }, fonteOk = false se la lettura e' fallita.
 // Ritorna { scritture: [{ id, campi }], avvisi: [{ e, tipo }] }. Funzione pura (nessuna rete).
+// Lo stesso terremoto puo' arrivare da due fonti (INGV e la riserva EMSC) con id diversi: si riconosce dall'ora (entro 90 s) e dalla posizione (entro 40 km).
+const GEMELLO_SEC = 90, GEMELLO_KM = 40;
+export function trovaGemello(x, salvati) {
+  for (const [id, s] of Object.entries(salvati)) {
+    if (id === x.id || !s || s.duplicato || s.simulato) continue;
+    const t = Date.parse(s.tempo); if (!Number.isFinite(t) || Math.abs(t - x.t) > GEMELLO_SEC * 1000) continue;
+    if (!Number.isFinite(Number(s.lat)) || distanzaKm(Number(s.lat), Number(s.lon), x.lat, x.lon) > GEMELLO_KM) continue;
+    return { id, s };
+  }
+  return null;
+}
+
 export function elabora(feed, salvati, cfg, ora, fonteOk = true) {
   const scritture = [], avvisi = [], visti = new Set();
   for (const x of feed) {
     const d = distanzaKm(cfg.lat, cfg.lon, x.lat, x.lon); if (d > cfg.raggioKm) continue;
     visti.add(x.id);
-    const s = salvati[x.id] || null, fa = fascia(x.mag, cfg);
-    const e = { id: x.id, t: x.t, mag: x.mag, magTipo: x.magTipo, profondita: x.profondita, lat: x.lat, lon: x.lon, luogo: x.luogo, distanzaKm: Math.round(d * 10) / 10, fascia: fa,
+    const fonte = x.fonte === 'EMSC' ? 'EMSC' : 'INGV';
+    if (salvati[x.id] && salvati[x.id].duplicato) continue;   // gia' sostituito dall'evento INGV corrispondente
+    let s = salvati[x.id] || null, adottato = null;
+    const gem = trovaGemello(x, salvati);
+    if (gem) {
+      if (fonte === 'EMSC') continue;   // la riserva non duplica un evento gia' noto (da INGV o da un altro giro EMSC)
+      if (gem.s.fonte === 'EMSC') {     // l'INGV e' tornato: prende il posto dell'evento EMSC senza un secondo avviso
+        adottato = gem.s; scritture.push({ id: gem.id, campi: { duplicato: true, sostituitoDa: x.id } });
+        if (!s || !(Number(s.notificato) > 0)) s = Object.assign({}, s || {}, { notificato: gem.s.notificato, magNotificata: gem.s.magNotificata, primaVista: gem.s.primaVista });
+      }
+    }
+    const fa = fascia(x.mag, cfg);
+    const e = { id: x.id, fonte, t: x.t, mag: x.mag, magTipo: x.magTipo, profondita: x.profondita, lat: x.lat, lon: x.lon, luogo: x.luogo, distanzaKm: Math.round(d * 10) / 10, fascia: fa,
       notificato: s ? Number(s.notificato) || 0 : 0, magNotificata: s && Number.isFinite(Number(s.magNotificata)) ? Number(s.magNotificata) : null };
     const prima = s && s.primaVista ? Number(s.primaVista) : ora;
     let tipo = null;
@@ -99,15 +122,18 @@ export function elabora(feed, salvati, cfg, ora, fonteOk = true) {
     else if (e.notificato && (fa > e.notificato || (fa >= 1 && x.mag >= e.magNotificata + SALTO_MAGNITUDO))) tipo = 'rialzo';
     else if (e.notificato && (fa < e.notificato || x.mag <= e.magNotificata - SALTO_MAGNITUDO)) tipo = 'ribasso';
     const campi = { id: x.id, tempo: new Date(x.t).toISOString(), mag: x.mag, magTipo: x.magTipo, profondita: x.profondita, lat: x.lat, lon: x.lon, luogo: x.luogo, distanzaKm: e.distanzaKm, fascia: fa, primaVista: prima, ultimaVista: ora, annullato: false, simulato: false };
+    campi.fonte = fonte;
     if (tipo) {
       avvisi.push({ e, tipo });
       Object.assign(campi, { notificato: fa, magNotificata: x.mag, ultimoAvviso: new Date(ora).toISOString(), ultimoTipo: tipo, prova: cfg.prova });
+    } else if (adottato && e.notificato) {
+      Object.assign(campi, { notificato: e.notificato, magNotificata: e.magNotificata, ultimoAvviso: adottato.ultimoAvviso || new Date(ora).toISOString(), ultimoTipo: adottato.ultimoTipo || 'nuovo', prova: adottato.prova === true });
     }
     scritture.push({ id: x.id, campi });
   }
   // eventi avvisati che l'INGV non riporta piu': cancellati dal catalogo (solo se la lettura e' andata bene e l'evento e' recente)
   if (fonteOk) for (const [id, s] of Object.entries(salvati)) {
-    if (visti.has(id) || !s || s.simulato || s.annullato || !(Number(s.notificato) > 0)) continue;
+    if (visti.has(id) || !s || s.simulato || s.annullato || s.duplicato || s.fonte === 'EMSC' || !(Number(s.notificato) > 0)) continue;   // gli eventi EMSC non hanno un «cancellato»: la riserva non e' il catalogo di riferimento
     const t = Date.parse(s.tempo); if (!Number.isFinite(t) || ora - t > CANCELLATO_ENTRO_MS) continue;
     const e = { id, t, mag: Number(s.mag), profondita: s.profondita, luogo: s.luogo, distanzaKm: Number(s.distanzaKm) || 0, fascia: Number(s.fascia) || 0, notificato: Number(s.notificato), magNotificata: Number(s.magNotificata) };
     avvisi.push({ e, tipo: 'cancellato' }); scritture.push({ id, campi: { annullato: true, ultimoAvviso: new Date(ora).toISOString(), ultimoTipo: 'cancellato' } });
@@ -149,6 +175,17 @@ export async function leggiIngv(cfg, ora, f = fetch) {
   return leggiTestoIngv(await r.text());
 }
 
+// Riserva: EMSC-CSEM SeismicPortal (seismicportal.eu, licenza CC BY 4.0), stesso formato FDSN «text» dell'INGV. Si usa solo se l'INGV non risponde.
+export const URL_EMSC = 'https://www.seismicportal.eu/fdsnws/event/1/query';
+export async function leggiEmsc(cfg, ora, f = fetch) {
+  const r = await f(urlIngv(cfg, ora, URL_EMSC), { headers: { 'user-agent': 'gestione-emergenze-monitor-terremoti', accept: 'text/plain' }, signal: AbortSignal.timeout(25000) });
+  if (r.status === 204) return [];
+  if (!r.ok) throw new Error('EMSC ha risposto ' + r.status);
+  return leggiTestoIngv(await r.text()).map((x) => Object.assign({}, x, { id: 'emsc-' + String(x.id).replace(/[^A-Za-z0-9_-]/g, '_'), fonte: 'EMSC' }));
+}
+// Nel testo della notifica i dati EMSC non vanno spacciati per INGV.
+export function conFonte(m, e) { return e && e.fonte === 'EMSC' ? Object.assign({}, m, { testo: breve(String(m.testo).replace(/INGV/g, 'EMSC-CSEM (riserva)'), 200) }) : m; }
+
 export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Terremoti: avvisi NON attivi, manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
@@ -159,8 +196,12 @@ export async function main(opz = {}) {
   const ruoli = (await leggiCollezione('ruoli', opz)) || [];
   const salvati = Object.fromEntries(((await leggiCollezione('terremoti_eventi', opz)) || []).map((x) => [x.id, x.campi]));
   const precFonte = doc('terremoti_fonte');
-  let feed = [], ok = true;
-  try { feed = await (opz.leggi || leggiIngv)(cfg, ora, opz.fetch || fetch); } catch (e) { ok = false; console.log('::warning::Terremoti: fonte INGV non letta: ' + e.message); }
+  let feed = [], ok = true, riserva = false, okEmsc = null;
+  try { feed = await (opz.leggi || leggiIngv)(cfg, ora, opz.fetch || fetch); } catch (e) {
+    ok = false; console.log('::warning::Terremoti: fonte INGV non letta: ' + e.message);
+    try { feed = await (opz.leggiEmsc || leggiEmsc)(cfg, ora, opz.fetch || fetch); riserva = true; okEmsc = true; console.log('Terremoti: in uso la riserva EMSC-CSEM.'); }
+    catch (e2) { okEmsc = false; feed = []; console.log('::warning::Terremoti: riserva EMSC non letta: ' + e2.message); }
+  }
   const r = elabora(feed, salvati, cfg, ora, ok);
   let inviati = 0;
   const spedisci = async (msg, chi) => {
@@ -168,17 +209,21 @@ export async function main(opz = {}) {
     catch (e) { console.log('::error::Push terremoti non inviata: ' + e.message); return false; }
   };
   for (const a of r.avvisi) {
-    const m = messaggio(Object.assign({}, a.e, { fascia: a.e.fascia }), a.tipo, cfg);
+    const m = conFonte(messaggio(Object.assign({}, a.e, { fascia: a.e.fascia }), a.tipo, cfg), a.e);
     if (cfg.notte === false) m.urgente = false;
     if (await spedisci(m, 'sala')) inviati++;
     else { const w = r.scritture.find((s) => s.id === a.e.id); if (w) { delete w.campi.notificato; delete w.campi.magNotificata; if (a.tipo === 'cancellato') delete w.campi.annullato; } }   // si riprova al prossimo controllo
   }
   for (const w of r.scritture) await aggiornaCampi('terremoti_eventi', w.id, w.campi, opz);
   const sf = statoFonte(precFonte, ok, cfg, ora);
-  if (sf.avviso === 'ferma') await spedisci({ titolo: 'Monitor terremoti fermo', testo: `L'INGV non risponde da oltre ${cfg.fonteMin} minuti: gli avvisi terremoto non sono affidabili. Controlla su terremoti.ingv.it.`, tag: 'terremoto-fonte-ferma', icona: '⚠️', urgente: false }, 'admin');
+  if (sf.avviso === 'ferma') await spedisci(riserva
+    ? { titolo: 'Terremoti: INGV non risponde, in uso la riserva EMSC', testo: `L'INGV non risponde da oltre ${cfg.fonteMin} minuti: gli avvisi arrivano dalla riserva EMSC-CSEM, meno controllata. Controlla su terremoti.ingv.it.`, tag: 'terremoto-fonte-riserva', icona: '⚠️', urgente: false }
+    : { titolo: 'Monitor terremoti fermo', testo: `L'INGV non risponde da oltre ${cfg.fonteMin} minuti${okEmsc === false ? ' e nemmeno la riserva EMSC' : ''}: gli avvisi terremoto non sono affidabili. Controlla su terremoti.ingv.it.`, tag: 'terremoto-fonte-ferma', icona: '⚠️', urgente: false }, 'admin');
   if (sf.avviso === 'ripristinata') await spedisci({ titolo: 'Monitor terremoti di nuovo attivo', testo: 'La lettura dei dati INGV è ripresa.', tag: 'terremoto-fonte-ok', icona: '✅', urgente: false }, 'admin');
-  await aggiornaCampi('impostazioni', 'terremoti_fonte', sf.campi, opz);
-  console.log(`Eventi nel raggio: ${r.scritture.length}, avvisi: ${r.avvisi.length}, inviati: ${inviati}, fonte ${ok ? 'ok' : 'NON letta'}${cfg.prova ? ' (modalità PROVA)' : ''}.`);
+  const campiFonte = Object.assign({}, sf.campi, { riserva });
+  if (okEmsc === true) campiFonte.ultimoOkEmsc = new Date(ora).toISOString(); else if (okEmsc === false) campiFonte.ultimoErroreEmsc = new Date(ora).toISOString();
+  await aggiornaCampi('impostazioni', 'terremoti_fonte', campiFonte, opz);
+  console.log(`Eventi nel raggio: ${r.scritture.length}, avvisi: ${r.avvisi.length}, inviati: ${inviati}, fonte ${ok ? 'ok' : (riserva ? 'INGV NON letta, in uso EMSC' : 'NON letta')}${cfg.prova ? ' (modalità PROVA)' : ''}.`);
   return { ok, avvisi: r.avvisi.length, inviati };
 }
 
