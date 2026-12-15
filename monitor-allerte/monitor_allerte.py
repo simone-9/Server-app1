@@ -104,6 +104,10 @@ def livello_max(rischi):
     return max((v["livello"] for v in rischi.values() if v["livello"]), key=lambda l: RANGO[l])
 
 
+class DocumentoNonAllerta(Exception):
+    """PDF valido ma di un altro tipo (es. vigilanza meteorologica): si registra come letto, senza avviso."""
+
+
 def leggi_pdf(data: bytes):
     import pdfplumber
     giorni, testi = [], []
@@ -122,6 +126,10 @@ def leggi_pdf(data: bytes):
                            "livello": livello_max(rischi), "rischi": rischi})
     tutto = "\n".join(testi)
     mt = re.search(r"(BOLLETTINO|AVVISO)\s+DI\s+ALLERTA\s+REGIONALE", tutto, re.I)
+    if not mt and re.search(r"BOLLETTINO\s+DI\s+VIGILANZA\s+METEOROLOGICA", tutto, re.I):
+        # dal 15/12/2026 la Regione pubblica anche il "Bollettino di vigilanza meteorologica" con lo stesso nome di file (BAR_*.pdf):
+        # e' un documento previsionale senza livelli di allerta, non va segnalato come errore
+        raise DocumentoNonAllerta("bollettino di vigilanza meteorologica (nessun livello di allerta)")
     if not mt:
         raise ErroreLettura("non sembra un documento di allerta regionale")
     if not any(g["giorno"] == "OGGI" for g in giorni):
@@ -375,6 +383,10 @@ def elabora(archivio, url, testo_link, pdf_bytes, invia=None):
     doc_id, ora = hashlib.sha1(url.encode()).hexdigest()[:20], datetime.now(TZ).isoformat()
     try:
         doc = leggi_pdf(pdf_bytes)
+    except DocumentoNonAllerta as e:
+        archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "ok", "nota": str(e), "elaborato": ora})
+        print("Documento ignorato (non e' un'allerta):", testo_link, "-", e)
+        return False
     except Exception as e:          # qualsiasi problema = "da verificare", mai verde
         archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "errore", "errore": str(e), "elaborato": ora})
         archivio.scrivi("cfd_stato/monitor", {"daVerificare": {"url": url, "documento": testo_link, "motivo": str(e), "quando": ora}})
