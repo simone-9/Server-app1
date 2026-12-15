@@ -1,0 +1,35 @@
+name: Episodio di attenzione (preallarme)
+
+on:
+  schedule:
+    - cron: '8,18,28,38,48,58 * * * *'   # ogni 10 minuti, 5 minuti dopo il lavoro «Idrometria Brenta» (GitHub puo' ritardare un po' le esecuzioni)
+  workflow_dispatch:
+    inputs:
+      messaggio_prova:
+        description: "Invia solo un messaggio di prova (PROVA) ai destinatari della modalita' prova"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attenzione
+  cancel-in-progress: false
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      # Incrocia allerta CFD, livelli del Brenta (idro.json, ramo data), velocita' di salita e pioggia. NON dichiara emergenze: propone soltanto.
+      # Impostazioni dalla dashboard dell'app (Admin): impostazioni/attenzione. Episodi: episodi_attenzione. Stato: impostazioni/attenzione_stato.
+      - name: Controlla gli indicatori e apri l'episodio di attenzione
+        run: node scripts/attenzione.mjs ${{ inputs.messaggio_prova && 'prova' || '' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
