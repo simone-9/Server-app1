@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # per avviare il controllo «Episodio di attenzione» a fine esecuzione
 
 concurrency:
   group: idrometria
@@ -108,3 +109,11 @@ jobs:
           if git diff --cached --quiet; then echo "Nessuna novità da archiviare."; exit 0; fi
           git commit -q -m "archivio $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q origin archivio
+
+      # Il controllo «Episodio di attenzione» non e' nell'elenco del cron esterno: lo avvia questo lavoro (gira ogni 10 minuti) appena i dati sono pubblicati.
+      - name: Avvia il controllo «Episodio di attenzione»
+        if: always() && hashFiles('out/idro.json') != '' && !inputs.prova && !inputs.prova_push
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run attenzione.yml --repo "${{ github.repository }}" --ref "${{ github.event.repository.default_branch }}"
