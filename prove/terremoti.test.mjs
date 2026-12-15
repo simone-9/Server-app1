@@ -97,4 +97,49 @@ out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).
 assert.equal(out.ok, false); assert.equal(sent.length, 1); assert.match(sent[0].data.titolo, /Monitor terremoti fermo/); assert.equal(sent[0].data.tag, 'terremoto-fonte-ferma');
 // senza segreto: niente
 assert.deepEqual(await main({ env: {} }), { saltato: true });
+
+// ---- riserva EMSC ----
+const { leggiEmsc, conFonte, trovaGemello, URL_EMSC } = T;
+const ue = new URL(urlIngv(cfg, ora, URL_EMSC)); assert.equal(ue.hostname, 'www.seismicportal.eu'); assert.equal(ue.searchParams.get('format'), 'text');
+const TXT_E = `#EventID|Time|Latitude|Longitude|Depth/km|Author|Catalog|Contributor|ContributorID|MagType|Magnitude|MagAuthor|EventLocationName|EventType
+20261214_0000123|2026-12-14T09:55:14.0Z|45.51|11.87|10.0|EMSC||||ml|2.9|EMSC|NORTHERN ITALY|earthquake`;
+const emsc = await leggiEmsc(cfg, ora, async () => ({ ok: true, status: 200, text: async () => TXT_E }));
+assert.equal(emsc[0].id, 'emsc-20261214_0000123'); assert.equal(emsc[0].fonte, 'EMSC');
+assert.deepEqual(await leggiEmsc(cfg, ora, async () => ({ ok: true, status: 204 })), []);
+await assert.rejects(leggiEmsc(cfg, ora, async () => ({ ok: false, status: 503 })), /EMSC ha risposto 503/);
+// 1. solo EMSC: avviso (fonte EMSC), testo che non dice INGV
+let rE = elabora(emsc, {}, cfg, ora, false);
+assert.deepEqual(rE.avvisi.map((a) => [a.e.id, a.tipo, a.e.fonte]), [['emsc-20261214_0000123', 'nuovo', 'EMSC']]);
+const mE = conFonte(messaggio(Object.assign({}, rE.avvisi[0].e, { fascia: 1 }), 'nuovo', cfg), rE.avvisi[0].e);
+assert.ok(!/INGV/.test(mE.testo) && /EMSC-CSEM \(riserva\)/.test(mE.testo));
+const sE = salva(rE); assert.equal(sE['emsc-20261214_0000123'].fonte, 'EMSC');
+// 2. la riserva rilegge lo stesso evento: niente doppione
+rE = elabora(emsc, sE, cfg, min(5), false); assert.equal(rE.avvisi.length, 0);
+// 3. l'INGV torna e ha lo stesso terremoto (ora e posto quasi uguali): NESSUN secondo avviso, l'evento EMSC diventa duplicato
+rE = elabora(feed, sE, cfg, min(10), true);
+assert.equal(rE.avvisi.length, 0, 'stesso terremoto da due fonti: un solo avviso');
+const sI = salva(rE);
+assert.equal(sI['emsc-20261214_0000123'].duplicato, true); assert.equal(sI['emsc-20261214_0000123'].sostituitoDa, '41000001');
+assert.equal(sI['41000001'].notificato, 1, 'l\'evento INGV eredita l\'avviso gia\' dato'); assert.equal(sI['41000001'].fonte, 'INGV');
+// 4. un giro dopo (con i salvataggi uniti): ancora nessun avviso e nessun «cancellato» per l'evento EMSC
+const uniti = Object.assign({}, sE, sI);
+rE = elabora(feed, uniti, cfg, min(15), true); assert.equal(rE.avvisi.length, 0, 'niente cancellato per l\'evento EMSC duplicato');
+// 5. l'evento INGV era gia' noto e poi la riserva lo rilegge con id diverso: la riserva non lo duplica
+rE = elabora(emsc, salva(elabora(feed, {}, cfg, ora)), cfg, min(20), false); assert.equal(rE.avvisi.length, 0);
+assert.equal(rE.scritture.length, 0, 'la riserva non scrive un evento gia\' noto');
+// 6. due terremoti diversi (lontani nel tempo) non si confondono
+assert.equal(trovaGemello({ id: 'x', t: ora - 3600000, lat: 45.5, lon: 11.86 }, s1), null);
+// 7. main: INGV giu', EMSC ok -> avviso dalla riserva, stato fonte con riserva
+sent.length = 0; scritti.length = 0;
+out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => emsc });
+assert.equal(out.ok, false); assert.equal(out.avvisi, 1);
+assert.ok(sent.some((x) => /Terremoto M 2,9/.test(x.data.titolo) && /EMSC-CSEM \(riserva\)/.test(x.data.testo)), 'avviso dalla riserva');
+assert.ok(sent.some((x) => x.data.tag === 'terremoto-fonte-riserva'), 'l\'Admin sa che e\' in uso la riserva');
+assert.ok(!sent.some((x) => x.data.tag === 'terremoto-fonte-ferma'));
+const fonteScr = scritti.find((x) => x.url.includes('impostazioni/terremoti_fonte'));
+assert.equal(fonteScr.body.fields.riserva.booleanValue, true); assert.ok(fonteScr.body.fields.ultimoOkEmsc);
+// 8. INGV e EMSC giu': nessun avviso e messaggio «fermo» che lo dice
+sent.length = 0; scritti.length = 0;
+out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => { throw new Error('rete'); } });
+assert.equal(out.avvisi, 0); assert.match(sent[0].data.testo, /nemmeno la riserva EMSC/);
 console.log('TERREMOTI OK');
