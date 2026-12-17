@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-const { daNotificare, daSollecitare, daSollecitarePartenza, hannoRisposto, SOLLECITO_DOPO_MS } = await import('../scripts/bacheca-push.mjs');
+const { compitiDaNotificare, daNotificare, daSollecitare, daSollecitarePartenza, hannoRisposto, SOLLECITO_DOPO_MS } = await import('../scripts/bacheca-push.mjs');
 const ora = Date.parse('2026-11-09T18:00:00Z'), m = (min) => new Date(ora - min * 60000).toISOString(), oggi = '2026-11-09';
 const A = (id, c) => ({ id, campi: Object.assign({ titolo: 'Avviso ' + id, testo: 't', creato: m(1) }, c) });
 // notifiche nuove: invariato
@@ -62,4 +62,26 @@ out = await main({ env, fetch: fetchP, ora, oggi });
 assert.equal(out.promemoria, 1); assert.deepEqual(sent.map(x => x.token), ['tok-a@x.it'], 'solo a chi non è partito');
 assert.match(sent[0].data.titolo, /PARTI VERSO LA SEDE/); assert.equal(sent[0].data.tipo, undefined, 'niente sveglia');
 assert.ok(JSON.stringify(scritti).includes('c35__a@x.it'), 'promemoria ricordato');
+// compiti dei verbali: primo avvio senza notifiche, poi solo i nuovi, solo all'assegnatario
+const K = (id, c) => ({ id, campi: Object.assign({ descrizione: 'Portare le chiavi', assegnatoEmail: 'a@x.it', stato: 'aperto', creato: m(5) }, c) });
+assert.deepEqual(compitiDaNotificare([K('k1')], null, ora), { invia: [], notificati: ['k1'], primo: true });
+let rc = compitiDaNotificare([K('k1'), K('k2'), K('k3', { stato: 'fatto' }), K('k4', { assegnatoEmail: '' }), K('k5', { creato: m(3000) })], { compitiNotificati: ['k1'] }, ora);
+assert.deepEqual(rc.invia.map(c => c.id), ['k2'], 'solo il compito nuovo, aperto e assegnato');
+// main: il compito nuovo arriva solo all'assegnatario
+{
+  const inviati = [];
+  const f2 = async (url, init = {}) => {
+    const ok = (j) => ({ ok: true, status: 200, json: async () => j, text: async () => JSON.stringify(j) });
+    if (url.includes('oauth2')) return ok({ access_token: 't' });
+    if (url.includes('fcm.googleapis')) { inviati.push(JSON.parse(init.body).message); return ok({}); }
+    if (init.method === 'PATCH') return ok({});
+    if (url.includes('/verbali_compiti')) return ok({ documents: [{ name: '.../verbali_compiti/v1__c1', fields: { descrizione: S('Portare le chiavi'), assegnatoEmail: S('a@x.it'), stato: S('aperto'), scadenza: S('2026-12-20'), creato: S(m(2)) } }] });
+    if (url.includes('/impostazioni')) return ok({ documents: [{ name: '.../impostazioni/bacheca_push', fields: { notificati: ARR([]), sollecitati: ARR([]), compitiNotificati: ARR([]) } }] });
+    if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
+    return ok({ documents: [] });
+  };
+  const o2 = await main({ env, fetch: f2, ora, oggi });
+  assert.equal(o2.compitiInviati, 1); assert.deepEqual(inviati.map(x => x.token), ['tok-a@x.it']);
+  assert.match(inviati[0].data.titolo, /Nuovo compito/);
+}
 console.log('BACHECA PUSH OK');
