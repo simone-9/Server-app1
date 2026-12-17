@@ -3,6 +3,7 @@
 // manda una push a tutti i dispositivi registrati (tranne a quelli di chi ha pubblicato l'avviso) e ricorda in «impostazioni/bacheca_push» quali avvisi ha già notificato.
 // Le chiamate di attivazione ricevono un solo sollecito, dopo 30 minuti, verso chi non ha ancora risposto (con la sveglia entro la prima ora).
 // Chi ha risposto «Ci sono» e dopo 10 minuti non ha ancora segnalato «Sono partito» / «Arrivo tra…» né è stato accreditato riceve un promemoria (una volta sola, solo lui).
+// Compiti assegnati nei verbali di riunione (raccolta «verbali_compiti»): chi li riceve (e solo lui) ha una notifica per ogni compito nuovo, una volta sola.
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
 import { inviaPush, chiaveServizio, leggiCollezione, scriviDocumento } from './push.mjs';
 
@@ -27,6 +28,19 @@ export function daNotificare(avvisi, stato, ora = Date.now(), oggi = oggiIso()) 
   // si ricordano solo gli avvisi ancora presenti (quelli eliminati escono dall'elenco)
   return { invia, notificati: ids.filter(id => gia.has(id) || invia.some(a => a.id === id)), primo: false };
 }
+
+// Compiti nuovi da notificare all'assegnatario (solo compiti aperti, assegnati a qualcuno, creati nelle ultime 24 ore). Funzione pura.
+export function compitiDaNotificare(compiti, stato, ora = Date.now()) {
+  const ids = compiti.map(c => c.id);
+  if (!stato || !Array.isArray(stato.compitiNotificati)) return { invia: [], notificati: ids, primo: true };   // primo avvio: si memorizzano i compiti esistenti senza notificarli
+  const gia = new Set(stato.compitiNotificati);
+  const invia = compiti.filter(c => {
+    const f = c.campi || {}, t = Date.parse(f.creato || '');
+    return !gia.has(c.id) && f.descrizione && f.assegnatoEmail && f.stato !== 'fatto' && (isNaN(t) || ora - t <= MAX_ETA_MS);
+  });
+  return { invia, notificati: ids.filter(id => gia.has(id) || invia.some(c => c.id === id)), primo: false };
+}
+const dataIt = d => String(d || '').slice(0, 10).split('-').reverse().join('/');
 
 // Sollecito delle chiamate di attivazione: tra 30 e 120 minuti dalla pubblicazione, una sola volta, a chi non ha ancora risposto.
 export const SOLLECITO_DOPO_MS = 30 * 60 * 1000, SOLLECITO_ENTRO_MS = 120 * 60 * 1000, SOLLECITO_SVEGLIA_MS = 60 * 60 * 1000;
@@ -78,6 +92,21 @@ export async function main(opz = {}) {
       const i = notificati.indexOf(a.id); if (i >= 0) notificati.splice(i, 1);   // si riprova alla prossima esecuzione
     }
   }
+  // compiti dei verbali: una notifica a chi li riceve
+  let compitiInviati = 0, compitiNotificati = Array.isArray(stato && stato.compitiNotificati) ? stato.compitiNotificati : null;
+  try {
+    const compiti = (await leggiCollezione('verbali_compiti', opz)) || [];
+    const rc = compitiDaNotificare(compiti, stato, opz.ora);
+    compitiNotificati = rc.notificati;
+    for (const k of rc.invia) {
+      const f = k.campi;
+      try {
+        const e = await inviaPush({ titolo: 'Nuovo compito per te', testo: breve(f.descrizione, 110) + (f.scadenza ? ' · entro il ' + dataIt(f.scadenza) : ''), tag: 'compito-' + k.id, icona: '📋', allarme: false, urgente: false, url: './?apri=areavol' }, Object.assign({}, opz, { soloEmail: [f.assegnatoEmail] }));
+        console.log(`Push compito «${breve(f.descrizione, 40)}» a ${f.assegnatoEmail}: ${e.inviati}/${e.dispositivi} dispositivi`);
+        compitiInviati++;
+      } catch (e) { errori++; console.log('::error::Push compito non inviata: ' + e.message); const i = compitiNotificati.indexOf(k.id); if (i >= 0) compitiNotificati.splice(i, 1); }
+    }
+  } catch (e) { console.log('::warning::Compiti dei verbali non letti: ' + e.message); }
   // sollecito di chi non ha risposto alle chiamate di attivazione
   const ora = opz.ora || Date.now(), sollecitati = (Array.isArray(stato && stato.sollecitati) ? stato.sollecitati : []).filter(id => avvisi.some(a => a.id === id));
   let solleciti = 0;
@@ -106,10 +135,10 @@ export async function main(opz = {}) {
       email.forEach(em => partenzaSoll.push(a.id + '__' + em)); promemoria += email.length;
     } catch (e) { errori++; console.log('::error::Promemoria di partenza non inviato: ' + e.message); }
   }
-  if (primo || inviate || errori || solleciti || promemoria || (stato && (stato.partenzaSollecitati || []).length !== partenzaSoll.length) || !stato || (stato.notificati || []).length !== notificati.length || (stato.sollecitati || []).length !== sollecitati.length) await scriviDocumento('impostazioni', 'bacheca_push', { notificati, sollecitati, partenzaSollecitati: partenzaSoll, aggiornato: new Date().toISOString() }, opz);
+  if (primo || inviate || compitiInviati || (compitiNotificati && (!stato || (stato.compitiNotificati || []).length !== compitiNotificati.length)) || errori || solleciti || promemoria || (stato && (stato.partenzaSollecitati || []).length !== partenzaSoll.length) || !stato || (stato.notificati || []).length !== notificati.length || (stato.sollecitati || []).length !== sollecitati.length) await scriviDocumento('impostazioni', 'bacheca_push', { notificati, sollecitati, partenzaSollecitati: partenzaSoll, ...(compitiNotificati ? { compitiNotificati } : {}), aggiornato: new Date().toISOString() }, opz);
   console.log(primo ? `Primo avvio: ${notificati.length} avvisi esistenti registrati, nessuna notifica.` : `Avvisi nuovi: ${invia.length}, notifiche inviate: ${inviate}.`);
   if (errori) process.exitCode = 1;
-  return { inviate, errori, primo, solleciti, promemoria };
+  return { inviate, errori, primo, solleciti, promemoria, compitiInviati };
 }
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) await main();
