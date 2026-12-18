@@ -1,0 +1,36 @@
+name: Stato conferma email degli utenti
+
+# Legge da Firebase Authentication chi ha confermato l'email e lo scrive negli utenti dell'app (solo si/no);
+# su richiesta dell'app (Admin o Coordinatore) puo' anche rimandare il messaggio di conferma a un utente.
+# Gli input sono pubblici nel log: contengono SOLO l'ID della richiesta, mai indirizzi. Senza ID aggiorna tutti.
+on:
+  schedule:
+    - cron: '20 5 * * *'
+  workflow_dispatch:
+    inputs:
+      id:
+        description: 'ID della richiesta (vuoto = aggiorna tutti)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verifica-email
+  cancel-in-progress: false
+
+jobs:
+  verifica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Aggiorna lo stato delle email
+        run: node scripts/verifica-email.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RICHIESTA_ID: ${{ inputs.id }}
