@@ -58,6 +58,25 @@ export function messaggio(ev) {
   return { titolo: (ev.giorni === 1 ? 'Domani · ' : 'Tra 3 giorni · ') + breve(c.tipo || 'Evento', 30), testo: breve(`${c.titolo} · ${quando(c)}${dove}. Non hai ancora confermato: rispondi dal calendario.`, 140), tag: `calendario-ric-${ev.id}-${ev.giorni}`, icona: '⏰' };
 }
 
+// v3.403: promemoria dei CORSI IN PROGRAMMA (formazione con stato «programmata»), 3 e 1 giorno prima, solo agli iscritti (formazione_iscrizioni).
+// corsi = [{ id, campi }], iscrizioni = [{ campi: { corsoId, volId } }], volontari = [{ id, campi: { email } }], gia = ['corsoId|giorni']. Funzione pura.
+export function corsiDaNotificare(corsi, iscrizioni, volontari, gia, ora = Date.now()) {
+  const { oggi, ore } = parti(ora), out = [], chiavi = [];
+  if (ore < ORA_DA || ore >= ORA_A) return { out, chiavi };
+  const mail = new Map(volontari.map(v => [v.id, String((v.campi || {}).email || '').trim().toLowerCase()]));
+  for (const f of corsi) {
+    const c = f.campi || {}; if (String(c.stato || '') !== 'programmata' || !c.titolo || !/^\d{4}-\d{2}-\d{2}$/.test(c.data || '')) continue;
+    const n = giorniA(oggi, c.data), k = f.id + '|' + n; if (!GIORNI_PROMEMORIA.includes(n) || gia.includes(k)) continue;
+    const dest = [...new Set(iscrizioni.filter(i => (i.campi || {}).corsoId === f.id).map(i => mail.get((i.campi || {}).volId)).filter(Boolean))];
+    chiavi.push(k); if (dest.length) out.push({ id: f.id, c, giorni: n, dest, k });
+  }
+  return { out, chiavi };
+}
+export function messaggioCorso(x) {
+  const c = x.c, dove = c.luogo ? ' · ' + breve(c.luogo, 40) : '';
+  return { titolo: (x.giorni === 1 ? 'Domani corso · ' : 'Tra 3 giorni corso · ') + breve(c.titolo, 40), testo: breve(`${dataIt(c.data)}${c.ora ? ' ore ' + c.ora : ''}${dove}. Sei iscritto.`, 140), tag: `corso-ric-${x.id}-${x.giorni}`, icona: '🎓' };
+}
+
 export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Push NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
@@ -81,7 +100,19 @@ export async function main(opz = {}) {
       }
     }
   }
-  if (primo || inviate || errori || !stato || JSON.stringify(nuovo) !== JSON.stringify({ nuovi: stato.nuovi || [], promemoria: stato.promemoria || [] })) await scriviDocumento('impostazioni', 'calendario_push', Object.assign({}, nuovo, { aggiornato: new Date(ora).toISOString() }), opz);
+  // corsi in programma: promemoria agli iscritti (stato proprio, senza primo avvio: iscriversi a un corso vicino e' voluto)
+  try {
+    const fo = ((await leggiCollezione('formazione', opz)) || []).filter(f => (f.campi || {}).stato === 'programmata');
+    if (fo.length) {
+      const gia = (stato && stato.corsi) || [], isc = (await leggiCollezione('formazione_iscrizioni', opz)) || [], vol = (await leggiCollezione('volontari', opz)) || [];
+      const r = corsiDaNotificare(fo, isc, vol, gia, ora); nuovo.corsi = [...gia, ...r.chiavi].slice(-MAX_CHIAVI);
+      for (const x of r.out) {
+        try { const e = await inviaPush(messaggioCorso(x), Object.assign({}, opz, { soloEmail: x.dest })); console.log(`Push corso «${breve(x.c.titolo, 30)}»: ${e.inviati}/${e.dispositivi} dispositivi`); inviate++; }
+        catch (e) { errori++; console.log('::error::Push corso non inviata: ' + e.message); nuovo.corsi = nuovo.corsi.filter(k => k !== x.k); }
+      }
+    } else if (stato && stato.corsi) nuovo.corsi = stato.corsi;
+  } catch (e) { errori++; console.log('::error::Corsi in programma non elaborati: ' + e.message); }
+  if (primo || inviate || errori || !stato || JSON.stringify(nuovo) !== JSON.stringify({ nuovi: stato.nuovi || [], promemoria: stato.promemoria || [], ...(nuovo.corsi ? { corsi: stato.corsi || [] } : {}) })) await scriviDocumento('impostazioni', 'calendario_push', Object.assign({}, nuovo, { aggiornato: new Date(ora).toISOString() }), opz);
   console.log(primo ? 'Primo avvio: eventi esistenti registrati, nessun annuncio.' : `Notifiche da inviare: ${eventi.length}, inviate: ${inviate}.`);
   if (errori) process.exitCode = 1;
   return { inviate, errori, primo };
