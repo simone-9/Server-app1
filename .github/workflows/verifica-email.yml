@@ -12,6 +12,10 @@ on:
         description: 'ID della richiesta (vuoto = aggiorna tutti)'
         type: string
         required: false
+      conferma:
+        description: 'Inviato dall app, non serve'
+        type: string
+        required: false
 
 permissions:
   contents: read
