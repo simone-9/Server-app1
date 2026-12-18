@@ -64,6 +64,7 @@ export function pushAmmesso(pref, tag, allarme = false, urgente = false, ora = n
   if (/^bacheca-/.test(t)) return pref.bacheca !== false;
   if (/^richiesta-/.test(t)) return pref.richieste !== false;
   if (/^calendario-/.test(t)) return pref.calendario !== false;
+  if (/^(scadenza|corso)-/.test(t)) return pref.scadenze !== false;   // v3.403: scadenze personali e corsi in programma
   if (/^idro-prev-/.test(t)) return pref.prev !== false;
   const m = /^idro-.+-(\d+)$/.exec(t);
   if (m) return pref.idro !== false && Number(m[1]) >= (pref.minG || 1);
