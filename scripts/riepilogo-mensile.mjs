@@ -174,6 +174,9 @@ export async function riepilogoMensile(opz = {}) {
   // Admin e Coordinatore con un indirizzo vero e non risultato «da confermare» (emailStato = no); chi non e' negli utenti riceve comunque.
   const nonConfermati = new Set(utenti.filter(u => (u.campi || {}).emailStato === 'no').map(u => String(u.id).toLowerCase()));
   const dest = [...new Set(ruoli.filter(r => ['Admin', 'Coordinatore'].includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase()).filter(indirizzoReale).filter(e => !nonConfermati.has(e)))];
+  // L'Admin principale (utente 0) puo' avere in «ruoli» un nome utente semplice e non il suo indirizzo vero: per questo c'e' un elenco fisso in piu'
+  // (variabile del repository RIEPILOGO_EXTRA, indirizzi separati da virgola; di partenza l'indirizzo dell'Admin).
+  for (const e of String(env.RIEPILOGO_EXTRA || 'simokikko@gmail.com').split(',').map(x => x.trim().toLowerCase()).filter(indirizzoReale)) if (!dest.includes(e)) dest.push(e);
   if (!dest.length) { log('::warning::Nessun Admin o Coordinatore con un indirizzo email vero: riepilogo non inviato'); return { saltato: true }; }
   const r = costruisciRiepilogo({ materiali, veicoli, volontari, formazione, regole, utenti, ore, controlli }, oggiIso(opz.ora));
   let allegati;
