@@ -40,7 +40,7 @@ assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif]
 assert.deepEqual(fg('Ore volontari').righe[0].slice(0, 8), ['Mario Rossi', 9.5, 3.5, 4, 2, 0, '20/11/2026', 'Allerta rossa']);
 assert.match(r.testo, /file Excel allegato/); assert.match(r.testo, /Utenti con email da confermare: 1/);
 assert.equal(fg('Ispezioni e controlli').righe[1][6], 'SCADUTA'); assert.equal(fg('Ispezioni e controlli').righe[2][4], '20/12/2026');
-assert.match(r.oggetto, /dicembre 2026: 7 scadenze, 3 già scadute/);
+assert.equal(r.oggetto, "Riepilogo mensile dicembre 2026");
 try { const xl = await creaExcel(r.fogli); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); const ExcelJS = (await import('exceljs')).default; const w = new ExcelJS.Workbook(); await w.xlsx.load(xl); assert.deepEqual(w.worksheets.map(x => x.name), r.fogli.map(x => x.nome)); assert.equal(w.getWorksheet('Ore volontari').getRow(2).getCell(1).value, 'Mario Rossi'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];
