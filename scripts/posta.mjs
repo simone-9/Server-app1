@@ -21,14 +21,14 @@ export function corpoHtml(testo, link) {
 }
 
 // Spedisce una mail. Ritorna false se la posta non e' configurata. Gli errori vengono lanciati (spiegaErrore per il testo).
-export async function inviaMail(env, { a, oggetto, testo, link }, trasporto) {
+export async function inviaMail(env, { a, oggetto, testo, link, allegati }, trasporto) {
   if (!postaAttiva(env) && !trasporto) return false;
   const dest = [].concat(a).filter(indirizzoReale);
   if (!dest.length) throw new Error('Nessun indirizzo valido');
   const t = trasporto || await creaTrasporto(env);
   const nome = String(env.NOME_MITTENTE || 'Protezione Civile Curtarolo').replace(/["<>\r\n]/g, '');
   await t.sendMail({ from: `"${nome}" <${env.SMTP_USER}>`, to: dest.join(', '), replyTo: env.SMTP_USER, subject: String(oggetto).replace(/[\r\n]+/g, ' ').trim(),
-    text: String(testo) + (link ? '\n\n' + link : ''), html: corpoHtml(testo, link) });
+    text: String(testo) + (link ? '\n\n' + link : ''), html: corpoHtml(testo, link), attachments: allegati });
   return true;
 }
 

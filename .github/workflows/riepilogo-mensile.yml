@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 20
       - name: Installa il modulo per la posta
-        run: npm install --no-save --no-audit --no-fund nodemailer@6
+        run: npm install --no-save --no-audit --no-fund nodemailer@6 exceljs@4
       - name: Invia il riepilogo
         run: node scripts/riepilogo-mensile.mjs
         env:

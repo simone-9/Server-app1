@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 const { inviaMail, postaAttiva, indirizzoReale, spiegaErrore } = await import('../scripts/posta.mjs');
-const { costruisciRiepilogo, nelMese } = await import('../scripts/riepilogo-mensile.mjs');
+const { costruisciRiepilogo, creaExcelOre } = await import('../scripts/riepilogo-mensile.mjs');
 const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
 assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
 assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
@@ -23,7 +23,10 @@ const r = costruisciRiepilogo({
 assert.match(r.testo, /Estintore.*30\/12\/2026/); assert.ok(!/Lontano/.test(r.testo));
 assert.match(r.testo, /AB123CD.*SCADUTA il 10\/12\/2026/); assert.match(r.testo, /Mario Rossi: .*25\/12\/2026/);
 assert.match(r.testo, /05\/01\/2027 ore 20:30: Corso AIB \(Sede\)/); assert.match(r.testo, /EMAIL DA CONFERMARE\n1 /);
-assert.match(r.testo, /Mario Rossi: 9,5 h \(3,5 \/ 4 \/ 2 \/ 0\) - ultime: emergenza 20\/11\/2026 \(Allerta rossa\); manifestazione 03\/10\/2026 \(Sagra\); prevenzione 01\/09\/2026 \(Pulizia fossi\)/);
+assert.match(r.testo, /ORE DEI VOLONTARI\nNel file Excel allegato.*\(1 volontari attivi\)/);
+const o1 = r.ore[0]; assert.equal(o1.tot, 9.5); assert.deepEqual(o1.per, { emerg: 3.5, manif: 4, prev: 2, altro: 0 });
+assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif], ['2026-11-20', 'Sagra', 'Pulizia fossi']); assert.equal(o1.dettaglio.length, 3);
+try { const xl = await creaExcelOre(r.ore, oggi); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
 assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];

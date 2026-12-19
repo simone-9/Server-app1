@@ -48,7 +48,8 @@ export function riepilogoOre(volontari, ore, oggi) {
     }
     const tot = per.emerg + per.manif + per.prev + per.altro;
     const ult = ['emerg', 'manif', 'prev'].filter(t => ultima[t]).map(t => `${ETICHETTA[t]} ${dataIt(ultima[t].data)}${ultima[t].rif ? ' (' + ultima[t].rif.slice(0, 40) + ')' : ''}`);
-    righe.push({ nome: compatta(c.nome), per, tot, ult });
+    const dettaglio = mie.filter(x => String(x.data).slice(0, 10) >= da).map(x => ({ data: String(x.data).slice(0, 10), tipo: ETICHETTA[tipoOra(x)], rif: compatta(String(x.rif || x.descrizione || '').replace(/^Manifestazione:\s*/i, '')), ore: Number(x.ore) || 0 })).sort((a, b) => b.data.localeCompare(a.data));
+    righe.push({ nome: compatta(c.nome), per, tot, ult, ultima, dettaglio });
   }
   return righe.sort((a, b) => b.tot - a.tot || a.nome.localeCompare(b.nome));
 }
@@ -70,10 +71,26 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
     blocco('VOLONTARI (idoneità, corsi, abilitazioni, attestati)', vv.map(x => `- ${compatta(x.nome)}: ${compatta(x.cosa)} ${quando(x)}`)),
     blocco('REGOLE DI SCADENZA RICORRENTI', rr.map(x => `- ${compatta(x.nome)}: ${compatta(x.cosa)} ${quando(x)}`)),
     blocco('CORSI IN PROGRAMMA', corsi.map(f => `- ${dataIt(f.campi.data)}${f.campi.ora ? ' ore ' + f.campi.ora : ''}: ${compatta(f.campi.titolo)}${f.campi.luogo ? ' (' + compatta(f.campi.luogo) + ')' : ''}`)),
-    blocco('ORE DEI VOLONTARI ATTIVI, ultimi 12 mesi (emergenza / manifestazione / prevenzione / sede-altro) e ultime attività', ore.map(r => `- ${r.nome}: ${fmtOre(r.tot)} h (${fmtOre(r.per.emerg)} / ${fmtOre(r.per.manif)} / ${fmtOre(r.per.prev)} / ${fmtOre(r.per.altro)})${r.ult.length ? ' - ultime: ' + r.ult.join('; ') : ' - nessuna attività registrata'}`)),
+    `ORE DEI VOLONTARI\n${ore.length ? 'Nel file Excel allegato: ore degli ultimi 12 mesi per emergenza / manifestazione / prevenzione / sede-altro, ultime attività con le date e il dettaglio di ogni attività (' + ore.length + ' volontari attivi).' : 'Nessun volontario attivo.'}\n`,
     `UTENTI CON EMAIL DA CONFERMARE\n${daConfermare ? daConfermare + ' (dettaglio in Amministrazione > Utenti).' : 'Nessuno.'}\n`,
   ];
-  return { oggetto: `Riepilogo mensile ${mese}: ${mm.length + vv.length + rr.length} scadenze${sc ? ', ' + sc + ' già scadute' : ''}`, testo: parti.join('\n') + '\nMessaggio automatico del server di Gestione Emergenze.' };
+  return { ore, oggetto: `Riepilogo mensile ${mese}: ${mm.length + vv.length + rr.length} scadenze${sc ? ', ' + sc + ' già scadute' : ''}`, testo: parti.join('\n') + '\nMessaggio automatico del server di Gestione Emergenze.' };
+}
+
+// Cartella di lavoro Excel con le ore dei volontari (due fogli). Ritorna un Buffer.
+export async function creaExcelOre(ore, oggi) {
+  const mod = await import('exceljs'), ExcelJS = mod.default || mod;
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Gestione Emergenze';
+  const dIt = iso => iso ? dataIt(iso) : '';
+  const f1 = wb.addWorksheet('Ore e ultime attività');
+  f1.columns = [{ header: 'Volontario', key: 'n', width: 28 }, { header: 'Ore totali 12 mesi', key: 't', width: 14 }, { header: 'Emergenza', key: 'e', width: 12 }, { header: 'Manifestazione', key: 'm', width: 15 }, { header: 'Prevenzione', key: 'p', width: 13 }, { header: 'Sede/altro', key: 'a', width: 12 },
+    { header: 'Ultima emergenza', key: 'ed', width: 16 }, { header: 'Dettaglio emergenza', key: 'er', width: 30 }, { header: 'Ultima manifestazione', key: 'md', width: 20 }, { header: 'Dettaglio manifestazione', key: 'mr', width: 30 }, { header: 'Ultima prevenzione', key: 'pd', width: 18 }, { header: 'Dettaglio prevenzione', key: 'pr', width: 30 }];
+  for (const r of ore) f1.addRow({ n: r.nome, t: r.tot, e: r.per.emerg, m: r.per.manif, p: r.per.prev, a: r.per.altro, ed: dIt((r.ultima.emerg || {}).data), er: (r.ultima.emerg || {}).rif || '', md: dIt((r.ultima.manif || {}).data), mr: (r.ultima.manif || {}).rif || '', pd: dIt((r.ultima.prev || {}).data), pr: (r.ultima.prev || {}).rif || '' });
+  const f2 = wb.addWorksheet('Dettaglio attività');
+  f2.columns = [{ header: 'Volontario', key: 'n', width: 28 }, { header: 'Data', key: 'd', width: 12 }, { header: 'Tipo', key: 't', width: 16 }, { header: 'Attività', key: 'r', width: 42 }, { header: 'Ore', key: 'o', width: 8 }];
+  for (const r of ore) for (const d of r.dettaglio) f2.addRow({ n: r.nome, d: dIt(d.data), t: d.tipo, r: d.rif, o: d.ore });
+  for (const f of [f1, f2]) { f.getRow(1).font = { bold: true }; f.views = [{ state: 'frozen', ySplit: 1 }]; f.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: f.columns.length } }; }
+  return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
 export async function riepilogoMensile(opz = {}) {
@@ -85,7 +102,9 @@ export async function riepilogoMensile(opz = {}) {
   const dest = ruoli.filter(r => ['Admin', 'Coordinatore'].includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase()).filter(indirizzoReale);
   if (!dest.length) { log('::warning::Nessun Admin o Coordinatore con un indirizzo email vero: riepilogo non inviato'); return { saltato: true }; }
   const r = costruisciRiepilogo({ materiali, veicoli, volontari, formazione, regole, utenti, ore }, oggiIso(opz.ora));
-  try { await inviaMail(env, { a: dest, oggetto: r.oggetto, testo: r.testo }, opz.trasporto); } catch (e) { throw new Error('Invio non riuscito: ' + spiegaErrore(e)); }
+  let allegati;
+  if (r.ore.length) { try { const oggi = oggiIso(opz.ora); allegati = [{ filename: `ore_volontari_${oggi}.xlsx`, content: await creaExcelOre(r.ore, oggi), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }]; } catch (e) { log('::warning::Excel delle ore non creato: ' + (e.message || e)); } }
+  try { await inviaMail(env, { a: dest, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); } catch (e) { throw new Error('Invio non riuscito: ' + spiegaErrore(e)); }
   log(`Riepilogo mensile inviato a ${dest.length} indirizzi.`);
   return { inviato: dest.length };
 }
