@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+const { inviaMail, postaAttiva, indirizzoReale, spiegaErrore } = await import('../scripts/posta.mjs');
+const { mailPersonale, mailRiepilogo } = await import('../scripts/scadenze-push.mjs');
+const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
+assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
+assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
+const sent = []; const tr = { sendMail: async m => sent.push(m) };
+const env = { SMTP_USER: 'gruppo@gmail.com', SMTP_PASSWORD: 'x' };
+assert.equal(await inviaMail(env, { a: ['a@b.it', 'x@curtarolo.it'], oggetto: 'Og\ngetto', testo: 'Ciao <b>', link: 'https://x.it/?a=1&b=2' }, tr), true);
+assert.equal(sent[0].to, 'a@b.it'); assert.equal(sent[0].subject, 'Og getto'); assert.match(sent[0].from, /<gruppo@gmail.com>/);
+assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a=1&amp;b=2') && sent[0].text.includes('a=1&b=2'));
+await assert.rejects(inviaMail(env, { a: 'x@curtarolo.it', oggetto: 'x', testo: 'y' }, tr));
+assert.match(spiegaErrore({ code: 'EAUTH' }), /password per app/);
+const el = [{ nome: 'Mario Rossi', cosa: 'idoneità', giorni: 3, data: '2026-12-22' }, { nome: 'Mario Rossi', cosa: 'patente', giorni: -2, data: '2026-12-17' }];
+assert.match(mailPersonale(el).testo, /patente: scaduta il 17\/12\/2026/); assert.match(mailRiepilogo(el).testo, /Mario Rossi: idoneità/);
+// rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
+const k = { project_id: 'p' }; const chiam = [];
+const f = async (u, o) => { chiam.push(u); if (u.includes('batchGet')) return { ok: true, json: async () => ({ users: [{ email: 'a@b.it', localId: 'u1', emailVerified: false }] }) };
+  if (u.includes('sendOobCode')) { assert.equal(JSON.parse(o.body).returnOobLink, true); return { ok: true, status: 200, json: async () => ({ oobLink: 'https://p.firebaseapp.com/__/auth/action?oobCode=Z' }) }; } throw new Error(u); };
+sent.length = 0; await rimandaConGmail(k, {}, f, 'a@b.it', env, tr);
+assert.equal(sent.length, 1); assert.equal(sent[0].to, 'a@b.it'); assert.ok(sent[0].text.includes('oobCode=Z')); assert.ok(!chiam.some(u => u.includes('signInWithCustomToken')));
+console.log('posta: ok');

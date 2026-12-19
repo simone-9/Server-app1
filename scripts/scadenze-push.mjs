@@ -9,6 +9,7 @@
 // Ricorda in «impostazioni/scadenze_push» cio' che ha gia' notificato; al primo avvio registra l'esistente senza notificare.
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
 import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, aggiornaCampi } from './push.mjs';
+import { postaAttiva, inviaMail, indirizzoReale, spiegaErrore } from './posta.mjs';
 
 const FINESTRA_GUASTO_MS = 6 * 3600 * 1000;   // un guasto segnalato da piu' di 6 ore non si annuncia piu'
 const MAX_CHIAVI = 3000;
@@ -145,6 +146,25 @@ export function messaggioGuasto(g) {
   return { titolo: (g.origine === 'Mezzo' ? 'Guasto mezzo · ' : 'Guasto materiale · ') + breve(g.nome, 40), testo: breve(`${g.descrizione}${g.da ? ' (segnalato da ' + g.da + ')' : ''}`, 140), tag: 'logistica-guasto-' + g.k.replace(/[^\w-]/g, '_'), icona: '🔧' };
 }
 
+// Elenco leggibile per la copia via email (dalla casella Gmail del gruppo). Funzioni pure.
+const rigaMail = (x) => `- ${x.cosa}: ${x.giorni < 0 ? 'scaduta il ' + dataIt(x.data) : x.giorni === 0 ? 'scade oggi' : 'scade il ' + dataIt(x.data)}`;
+export function mailPersonale(nuove) {
+  const ord = nuove.slice().sort((a, b) => a.giorni - b.giorni);
+  return { oggetto: ord.length === 1 ? 'Una tua scadenza' : ord.length + ' tue scadenze', testo: 'Ciao ' + compatta(ord[0].nome) + ',\nti ricordiamo queste scadenze:\n\n' + ord.map(rigaMail).join('\n') + '\n\nContatta la sala per rinnovarle.\n\nProtezione Civile Curtarolo' };
+}
+export function mailRiepilogo(nuove) {
+  const ord = nuove.slice().sort((a, b) => a.giorni - b.giorni);
+  return { oggetto: 'Scadenze volontari e regole: ' + ord.length, testo: 'Riepilogo delle scadenze entrate in una nuova fascia:\n\n' + ord.slice(0, 40).map(x => `- ${compatta(x.nome)}: ${x.cosa.replace(/\s+/g, ' ')} (${x.giorni < 0 ? 'scaduta il ' + dataIt(x.data) : x.giorni === 0 ? 'oggi' : dataIt(x.data)})`).join('\n') + (ord.length > 40 ? '\n… e altre ' + (ord.length - 40) : '') };
+}
+// La email e' una copia in piu' della push: se non parte non si perde nulla, si scrive solo un avviso nel registro.
+async function copiaMail(env, a, m, opz) {
+  if (!opz.trasporto && !postaAttiva(env)) return 0;
+  const dest = [].concat(a).filter(indirizzoReale);
+  if (!dest.length) return 0;
+  try { await inviaMail(env, { a: dest, oggetto: m.oggetto, testo: m.testo }, opz.trasporto); return dest.length; }
+  catch (e) { console.log('::warning::Email non inviata: ' + spiegaErrore(e)); return 0; }
+}
+
 const emailRuoli = (ruoli, ammessi) => ruoli.filter(r => ammessi.includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase());
 
 export async function main(modo, opz = {}) {
@@ -186,10 +206,12 @@ export async function main(modo, opz = {}) {
         const perVol = new Map(); for (const x of rv.nuove) if (x.vol && x.email) { if (!perVol.has(x.email)) perVol.set(x.email, []); perVol.get(x.email).push(x); }
         for (const [email, lista] of perVol) {
           try { const e = await inviaPush(messaggioPersonale(lista, oggiIso(ora)), Object.assign({}, opz, { soloEmail: [email] })); console.log(`Push scadenze personali: ${lista.length} voci, ${e.inviati}/${e.dispositivi} dispositivi`); inviate++; }
-          catch (e) { errori++; console.log('::error::Push scadenze personali non inviata: ' + e.message); rv.visti = rv.visti.filter(c => !lista.some(n => c.startsWith(n.k + '|'))); }
+          catch (e) { errori++; console.log('::error::Push scadenze personali non inviata: ' + e.message); rv.visti = rv.visti.filter(c => !lista.some(n => c.startsWith(n.k + '|'))); continue; }
+          if (await copiaMail(opz.env || process.env, email, mailPersonale(lista), opz)) console.log('Email scadenze personali inviata (1)');
         }
         try { const e = await inviaPush(messaggioRiepilogoVolontari(rv.nuove, oggiIso(ora)), Object.assign({}, opz, { soloEmail: adm })); console.log(`Push riepilogo volontari e regole (${rv.nuove.length}): ${e.inviati}/${e.dispositivi} dispositivi`); inviate++; }
         catch (e) { errori++; console.log('::error::Push riepilogo non inviata: ' + e.message); rv.visti = rv.visti.filter(c => !rv.nuove.some(n => c.startsWith(n.k + '|'))); }
+        const nm = await copiaMail(opz.env || process.env, adm, mailRiepilogo(rv.nuove), opz); if (nm) console.log(`Email riepilogo inviata a Admin e Coordinatore (${nm})`);
       }
       await aggiornaCampi('impostazioni', 'scadenze_push', { vistiVol: rv.visti, aggiornatoVol: new Date(ora).toISOString() }, opz);
       console.log(rv.primo ? 'Primo avvio: scadenze dei volontari registrate, nessun annuncio.' : `Scadenze volontari e regole nuove: ${rv.nuove.length}.`);
