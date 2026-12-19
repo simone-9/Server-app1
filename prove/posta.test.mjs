@@ -17,11 +17,13 @@ const r = costruisciRiepilogo({
   veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', revisione: '2026-12-10' } }],
   volontari: [{ id: 'x1', campi: { nome: 'Mario Rossi', email: 'm@x.it', stato: 'Attivo', idoneita: '2026-12-25' } }],
   formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } }],
+  ore: [{ id: 'o1', campi: { volId: 'x1', nome: 'Mario Rossi', data: '2026-11-20', ore: 3.5, tipo: 'Emergenza', rif: 'Allerta rossa' } }, { id: 'o2', campi: { volId: 'x1', data: '2026-10-03', ore: 4, tipo: 'Servizio programmato', rif: 'Manifestazione: Sagra' } }, { id: 'o3', campi: { nome: 'Mario Rossi', data: '2026-09-01', ore: 2, tipo: 'Servizio programmato', rif: 'Pulizia fossi' } }, { id: 'o4', campi: { volId: 'x1', data: '2024-01-01', ore: 9, tipo: 'Emergenza', rif: 'Vecchia' } }],
   regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
 }, oggi);
 assert.match(r.testo, /Estintore.*30\/12\/2026/); assert.ok(!/Lontano/.test(r.testo));
 assert.match(r.testo, /AB123CD.*SCADUTA il 10\/12\/2026/); assert.match(r.testo, /Mario Rossi: .*25\/12\/2026/);
 assert.match(r.testo, /05\/01\/2027 ore 20:30: Corso AIB \(Sede\)/); assert.match(r.testo, /EMAIL DA CONFERMARE\n1 /);
+assert.match(r.testo, /Mario Rossi: 9,5 h \(3,5 \/ 4 \/ 2 \/ 0\) - ultime: emergenza 20\/11\/2026 \(Allerta rossa\); manifestazione 03\/10\/2026 \(Sagra\); prevenzione 01\/09\/2026 \(Pulizia fossi\)/);
 assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];
