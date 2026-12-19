@@ -69,8 +69,7 @@ console.log('posta: ok');
   const inv = []; const tr = { sendMail: async m => inv.push(m) };
   const log = [];
   const r2 = await riepilogoMensile({ env: { FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b.c', private_key: kk, project_id: 'p' }), SMTP_USER: 'g@gmail.com', SMTP_PASSWORD: 'x' }, fetch: f, trasporto: tr, log: m => log.push(m), ora: Date.parse('2026-12-19T09:00:00Z') });
-  assert.equal(inv.length, 1, 'una sola mail');
-  assert.equal(inv[0].to, 'g@gmail.com'); assert.deepEqual(inv[0].bcc.split(', ').sort(), ['chiumenti.paolo@gmail.com', 'simokikko@gmail.com']);
+  assert.deepEqual(inv.map(m => m.to).sort(), ['chiumenti.paolo@gmail.com', 'simokikko@gmail.com']);
   assert.equal(r2.inviato, 2); assert.equal(inv[0].attachments[0].filename, 'riepilogo_mensile_2026-12-19.xlsx'); assert.ok(inv[0].attachments[0].content.length > 1000);
 }
 console.log('riepilogo completo: ok');
