@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+const { inviaMail, postaAttiva, indirizzoReale, spiegaErrore } = await import('../scripts/posta.mjs');
+const { costruisciRiepilogo, creaExcel } = await import('../scripts/riepilogo-mensile.mjs');
+const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
+assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
+assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
+const sent = []; const tr = { sendMail: async m => sent.push(m) };
+const env = { SMTP_USER: 'gruppo@gmail.com', SMTP_PASSWORD: 'x' };
+assert.equal(await inviaMail(env, { a: ['a@b.it', 'x@curtarolo.it'], oggetto: 'Og\ngetto', testo: 'Ciao <b>', link: 'https://x.it/?a=1&b=2' }, tr), true);
+assert.equal(sent[0].to, 'a@b.it'); assert.equal(sent[0].subject, 'Og getto'); assert.match(sent[0].from, /<gruppo@gmail.com>/);
+assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a=1&amp;b=2') && sent[0].text.includes('a=1&b=2'));
+await assert.rejects(inviaMail(env, { a: 'x@curtarolo.it', oggetto: 'x', testo: 'y' }, tr));
+assert.match(spiegaErrore({ code: 'EAUTH' }), /password per app/);
+const oggi = '2026-12-19';
+const r = costruisciRiepilogo({
+  materiali: [{ id: 'm1', campi: { nome: 'Estintore', scadenza: '2026-12-30' } }, { id: 'm2', campi: { nome: 'Lontano', scadenza: '2027-06-01' } }],
+  veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', revisione: '2026-12-10' } }],
+  volontari: [{ id: 'x1', campi: { nome: 'Mario Rossi', email: 'm@x.it', stato: 'Attivo', idoneita: '2026-12-25' } }],
+  formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } }],
+  ore: [{ id: 'o1', campi: { volId: 'x1', nome: 'Mario Rossi', data: '2026-11-20', ore: 3.5, tipo: 'Emergenza', rif: 'Allerta rossa' } }, { id: 'o2', campi: { volId: 'x1', data: '2026-10-03', ore: 4, tipo: 'Servizio programmato', rif: 'Manifestazione: Sagra' } }, { id: 'o3', campi: { nome: 'Mario Rossi', data: '2026-09-01', ore: 2, tipo: 'Servizio programmato', rif: 'Pulizia fossi' } }, { id: 'o4', campi: { volId: 'x1', data: '2024-01-01', ore: 9, tipo: 'Emergenza', rif: 'Vecchia' } }],
+  regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
+}, oggi);
+const fg = n => r.fogli.find(f => f.nome === n);
+assert.equal(fg('Materiali e mezzi').righe.length, 2); assert.ok(!JSON.stringify(r.fogli).includes('Lontano'));
+assert.ok(fg('Materiali e mezzi').righe.some(x => /AB123CD/.test(x[1]) && x[3] === '10/12/2026' && x[5] === 'SCADUTA'));
+assert.ok(fg('Materiali e mezzi').righe.some(x => /Estintore/.test(x[1]) && x[3] === '30/12/2026'));
+assert.equal(fg('Scadenze volontari').righe.length, 1); assert.deepEqual([fg('Scadenze volontari').righe[0][0], fg('Scadenze volontari').righe[0][2]], ['Mario Rossi', '25/12/2026']);
+assert.deepEqual(fg('Corsi in programma').righe[0], ['05/01/2027', '20:30', 'Corso AIB', 'Sede']);
+assert.equal(fg('Email da confermare').righe.length, 1);
+const o1 = r.ore[0]; assert.equal(o1.tot, 9.5); assert.deepEqual(o1.per, { emerg: 3.5, manif: 4, prev: 2, altro: 0 });
+assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif], ['2026-11-20', 'Sagra', 'Pulizia fossi']); assert.equal(o1.dettaglio.length, 3);
+assert.deepEqual(fg('Ore volontari').righe[0].slice(0, 8), ['Mario Rossi', 9.5, 3.5, 4, 2, 0, '20/11/2026', 'Allerta rossa']);
+assert.match(r.testo, /file Excel allegato/); assert.match(r.testo, /Utenti con email da confermare: 1/);
+assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
+try { const xl = await creaExcel(r.fogli); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); const ExcelJS = (await import('exceljs')).default; const w = new ExcelJS.Workbook(); await w.xlsx.load(xl); assert.deepEqual(w.worksheets.map(x => x.name), r.fogli.map(x => x.nome)); assert.equal(w.getWorksheet('Ore volontari').getRow(2).getCell(1).value, 'Mario Rossi'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
+// rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
+const k = { project_id: 'p' }; const chiam = [];
+const f = async (u, o) => { chiam.push(u); if (u.includes('batchGet')) return { ok: true, json: async () => ({ users: [{ email: 'a@b.it', localId: 'u1', emailVerified: false }] }) };
+  if (u.includes('sendOobCode')) { assert.equal(JSON.parse(o.body).returnOobLink, true); return { ok: true, status: 200, json: async () => ({ oobLink: 'https://p.firebaseapp.com/__/auth/action?oobCode=Z' }) }; } throw new Error(u); };
+sent.length = 0; await rimandaConGmail(k, {}, f, 'a@b.it', env, tr);
+assert.equal(sent.length, 1); assert.equal(sent[0].to, 'a@b.it'); assert.ok(sent[0].text.includes('oobCode=Z')); assert.ok(!chiam.some(u => u.includes('signInWithCustomToken')));
+console.log('posta: ok');

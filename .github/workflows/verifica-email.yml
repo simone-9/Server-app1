@@ -33,8 +33,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+      - name: Installa il modulo per la posta
+        run: npm install --no-save --no-audit --no-fund nodemailer@6
       - name: Aggiorna lo stato delle email
         run: node scripts/verifica-email.mjs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           RICHIESTA_ID: ${{ inputs.id }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          NOME_MITTENTE: ${{ vars.NOME_MITTENTE }}

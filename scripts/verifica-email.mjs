@@ -10,6 +10,7 @@
 import { createSign } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { chiaveServizio, accessToken } from './push.mjs';
+import { postaAttiva, inviaMail, spiegaErrore } from './posta.mjs';
 
 const MAX_ETA_MS = 15 * 60 * 1000;
 const API_KEY_APP = 'AIzaSyD7oco2vxAMjHY_WvxKnDSRPxkwOMf-Spk';   // chiave pubblica dell'app web (la stessa dell'app, non e' un segreto)
@@ -50,6 +51,21 @@ export async function aggiornaStati(k, h, f, ora = new Date()) {
     pag = j.nextPageToken || ''; if (!pag) break;
   }
   return cont;
+}
+
+// Con la posta del gruppo configurata (SMTP_USER e SMTP_PASSWORD): Firebase crea soltanto il collegamento di conferma
+// e il messaggio parte dalla casella Gmail del gruppo. Senza segreti si usa il messaggio di Firebase (vedi sotto).
+export async function rimandaConGmail(k, h, f, email, env, trasporto) {
+  const acc = (await elencoAccount(k, h, f)).get(email);
+  if (!acc) throw new Error('Account non trovato in Authentication');
+  if (acc.verificata) throw new Error('Questo indirizzo è già confermato');
+  const s = await f(`https://identitytoolkit.googleapis.com/v1/projects/${k.project_id}/accounts:sendOobCode`, { method: 'POST', headers: h, body: JSON.stringify({ requestType: 'VERIFY_EMAIL', email, returnOobLink: true }) });
+  const sj = await s.json().catch(() => ({}));
+  if (!s.ok || !sj.oobLink) throw new Error('Collegamento di conferma non creato (' + s.status + (sj.error && sj.error.message ? ': ' + sj.error.message : '') + ')');
+  try {
+    await inviaMail(env, { a: email, oggetto: 'Conferma il tuo indirizzo email', link: sj.oobLink,
+      testo: 'Ciao,\nper confermare il tuo indirizzo email e continuare a usare l\'app Gestione Emergenze apri il collegamento qui sotto.\nSe non hai chiesto tu questo messaggio puoi ignorarlo.\n\nProtezione Civile Curtarolo' }, trasporto);
+  } catch (e) { throw new Error('Invio dalla casella del gruppo non riuscito: ' + spiegaErrore(e)); }
 }
 
 // Rimanda il messaggio di conferma: il server entra per un attimo come quell'utente (token personalizzato) e chiede a Firebase di spedire la verifica.
@@ -94,7 +110,8 @@ export async function verificaEmail(id, opz = {}) {
     if (azione === 'rimanda') {
       const email = sv(d, 'email').toLowerCase();
       if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error('Indirizzo non valido');
-      await rimandaConferma(k, h, f, email, env.FIREBASE_API_KEY || API_KEY_APP);
+      if (opz.trasporto || postaAttiva(env)) await rimandaConGmail(k, h, f, email, env, opz.trasporto);
+      else await rimandaConferma(k, h, f, email, env.FIREBASE_API_KEY || API_KEY_APP);
       await aggiornaStati(k, h, f); msg = 'Messaggio di conferma inviato';
     } else { const c = await aggiornaStati(k, h, f); msg = `Aggiornato: ${c.si} confermate, ${c.no} da confermare`; }
     await esito('fatto', msg); log(msg);
