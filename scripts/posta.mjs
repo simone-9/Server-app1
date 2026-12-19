@@ -25,14 +25,13 @@ export function corpoHtml(testo, link) {
 }
 
 // Spedisce una mail. Ritorna false se la posta non e' configurata. Gli errori vengono lanciati (spiegaErrore per il testo).
-// ccn (facoltativo): destinatari in copia nascosta; in quel caso «a» puo' mancare e la mail e' indirizzata alla casella del gruppo stessa.
-export async function inviaMail(env, { a, ccn, oggetto, testo, link, allegati }, trasporto) {
+export async function inviaMail(env, { a, oggetto, testo, link, allegati }, trasporto) {
   if (!postaAttiva(env) && !trasporto) return false;
-  const dest = [].concat(a || []).filter(indirizzoReale), nascosti = [].concat(ccn || []).filter(indirizzoReale);
-  if (!dest.length && !nascosti.length) throw new Error('Nessun indirizzo valido');
+  const dest = [].concat(a).filter(indirizzoReale);
+  if (!dest.length) throw new Error('Nessun indirizzo valido');
   const t = trasporto || await creaTrasporto(env);
   const nome = String(env.NOME_MITTENTE || 'Protezione Civile Curtarolo').replace(/["<>\r\n]/g, '');
-  await t.sendMail({ from: `"${nome}" <${env.SMTP_USER}>`, to: (dest.length ? dest : [env.SMTP_USER]).join(', '), bcc: nascosti.length ? nascosti.join(', ') : undefined, replyTo: env.SMTP_USER, subject: String(oggetto).replace(/[\r\n]+/g, ' ').trim(),
+  await t.sendMail({ from: `"${nome}" <${env.SMTP_USER}>`, to: dest.join(', '), replyTo: env.SMTP_USER, subject: String(oggetto).replace(/[\r\n]+/g, ' ').trim(),
     text: String(testo) + (link ? '\n\n' + link : ''), html: corpoHtml(testo, link), attachments: allegati });
   return true;
 }
