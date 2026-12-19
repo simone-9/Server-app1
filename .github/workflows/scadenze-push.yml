@@ -21,15 +21,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
-      - name: Installa il modulo per la posta
-        run: npm install --no-save --no-audit --no-fund nodemailer@6
       - name: Notifica le scadenze di materiali e mezzi che entrano in una nuova fascia
         run: node scripts/scadenze-push.mjs scadenze
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GRUPPO_ID: ${{ vars.GRUPPO_ID }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_HOST: ${{ vars.SMTP_HOST }}
-          SMTP_PORT: ${{ vars.SMTP_PORT }}
-          NOME_MITTENTE: ${{ vars.NOME_MITTENTE }}

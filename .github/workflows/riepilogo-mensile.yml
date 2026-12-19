@@ -1,0 +1,37 @@
+name: Riepilogo mensile per email
+
+# Una sola email al mese (il primo, circa le 8 ora italiana) a Admin e Coordinatore con tutte le scadenze, i corsi in programma e le email da confermare.
+# Si puo' avviare anche a mano. Non scrive nulla in Firestore.
+on:
+  schedule:
+    - cron: '10 7 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: riepilogo-mensile
+  cancel-in-progress: false
+
+jobs:
+  riepilogo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Installa il modulo per la posta
+        run: npm install --no-save --no-audit --no-fund nodemailer@6
+      - name: Invia il riepilogo
+        run: node scripts/riepilogo-mensile.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          NOME_MITTENTE: ${{ vars.NOME_MITTENTE }}

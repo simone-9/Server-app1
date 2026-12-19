@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 const { inviaMail, postaAttiva, indirizzoReale, spiegaErrore } = await import('../scripts/posta.mjs');
-const { mailPersonale, mailRiepilogo } = await import('../scripts/scadenze-push.mjs');
+const { costruisciRiepilogo, nelMese } = await import('../scripts/riepilogo-mensile.mjs');
 const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
 assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
 assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
@@ -11,8 +11,18 @@ assert.equal(sent[0].to, 'a@b.it'); assert.equal(sent[0].subject, 'Og getto'); a
 assert.ok(sent[0].html.includes('&lt;b&gt;') && sent[0].html.includes('a=1&amp;b=2') && sent[0].text.includes('a=1&b=2'));
 await assert.rejects(inviaMail(env, { a: 'x@curtarolo.it', oggetto: 'x', testo: 'y' }, tr));
 assert.match(spiegaErrore({ code: 'EAUTH' }), /password per app/);
-const el = [{ nome: 'Mario Rossi', cosa: 'idoneità', giorni: 3, data: '2026-12-22' }, { nome: 'Mario Rossi', cosa: 'patente', giorni: -2, data: '2026-12-17' }];
-assert.match(mailPersonale(el).testo, /patente: scaduta il 17\/12\/2026/); assert.match(mailRiepilogo(el).testo, /Mario Rossi: idoneità/);
+const oggi = '2026-12-19';
+const r = costruisciRiepilogo({
+  materiali: [{ id: 'm1', campi: { nome: 'Estintore', scadenza: '2026-12-30' } }, { id: 'm2', campi: { nome: 'Lontano', scadenza: '2027-06-01' } }],
+  veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', revisione: '2026-12-10' } }],
+  volontari: [{ id: 'x1', campi: { nome: 'Mario Rossi', email: 'm@x.it', stato: 'Attivo', idoneita: '2026-12-25' } }],
+  formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } }],
+  regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
+}, oggi);
+assert.match(r.testo, /Estintore.*30\/12\/2026/); assert.ok(!/Lontano/.test(r.testo));
+assert.match(r.testo, /AB123CD.*SCADUTA il 10\/12\/2026/); assert.match(r.testo, /Mario Rossi: .*25\/12\/2026/);
+assert.match(r.testo, /05\/01\/2027 ore 20:30: Corso AIB \(Sede\)/); assert.match(r.testo, /EMAIL DA CONFERMARE\n1 /);
+assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];
 const f = async (u, o) => { chiam.push(u); if (u.includes('batchGet')) return { ok: true, json: async () => ({ users: [{ email: 'a@b.it', localId: 'u1', emailVerified: false }] }) };
