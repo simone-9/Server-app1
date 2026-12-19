@@ -184,7 +184,8 @@ export async function riepilogoMensile(opz = {}) {
   for (const a of dest) { try { await inviaMail(env, { a, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); inviati++; } catch (e) { errori.push(spiegaErrore(e)); } }
   if (errori.length && !inviati) throw new Error('Invio non riuscito: ' + errori[0]);
   if (errori.length) log('::warning::Alcuni invii non riusciti: ' + errori[0]);
-  log(`Riepilogo mensile inviato a ${inviati} indirizzi.`);
+  const oscura = e => e.replace(/^(.).*?(@.*)$/, '$1***$2');
+  log(`Riepilogo mensile inviato a ${inviati} indirizzi: ${dest.map(oscura).join(', ')}.`);
   return { inviato: inviati };
 }
 
