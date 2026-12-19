@@ -48,6 +48,29 @@ export function riepilogoOre(volontari, ore, oggi) {
   return righe.sort((a, b) => b.tot - a.tot || a.nome.localeCompare(b.nome));
 }
 
+// Ispezioni periodiche degli articoli di magazzino (DPI anticaduta e simili: ispezioneObbl + ispezioneMesi, come magIspezione dell'app) e controlli
+// periodici (controlli_modelli: ultimoControllo + periodicita in giorni). Ritorna [{ tipo, nome, cosa, ultima, data, giorni }]; data vuota = mai eseguita. Funzione pura.
+const okData = t => /^\d{4}-\d{2}-\d{2}/.test(String(t || ''));
+const piuMesi = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); const g = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); d.setUTCDate(Math.min(g, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate())); return d.toISOString().slice(0, 10); };
+export function ispezioniControlli(materiali, modelli, oggi) {
+  const out = [], voce = (tipo, nome, cosa, ultima, data) => out.push({ tipo, nome, cosa, ultima: ultima || '', data: data || '', giorni: data ? giorniA(oggi, data) : null });
+  for (const m of materiali) {
+    const c = m.campi || {}, mesi = Math.round(Number(c.ispezioneMesi) || 0); if (!c.ispezioneObbl || mesi <= 0) continue;
+    const nome = compatta(`${c.codice ? c.codice + ' - ' : ''}${c.nome || '-'}`);
+    const base = okData(c.dataAcquisto) ? String(c.dataAcquisto).slice(0, 10) : okData(c.fabbricazione) ? String(c.fabbricazione).slice(0, 10) : '';
+    const ult = okData(c.ultimaIspezione) ? String(c.ultimaIspezione).slice(0, 10) : '';
+    voce('Ispezione articolo', nome, `ogni ${mesi} mesi`, ult, ult || base ? piuMesi(ult || base, mesi) : '');
+    for (const [pezzo, d] of Object.entries(c.ispPezzi && typeof c.ispPezzi === 'object' ? c.ispPezzi : {})) if (okData(d)) voce('Ispezione articolo', nome, `pezzo ${compatta(pezzo)}, ogni ${mesi} mesi`, String(d).slice(0, 10), piuMesi(String(d).slice(0, 10), mesi));
+  }
+  for (const m of modelli) {
+    const c = m.campi || {}; if (!c.nome) continue;
+    const ult = okData(c.ultimoControllo) ? String(c.ultimoControllo).slice(0, 10) : '', per = parseInt(c.periodicita, 10) || 30;
+    voce('Controllo periodico', compatta(c.nome), `${compatta(c.categoria)}${c.categoria ? ', ' : ''}ogni ${per} giorni`, ult, ult ? new Date(Date.parse(ult + 'T12:00:00Z') + per * 86400000).toISOString().slice(0, 10) : '');
+  }
+  // da fare: mai eseguite, scadute da meno di 90 giorni o in arrivo nel mese
+  return out.filter(x => x.giorni === null || (x.giorni >= -MAX_SCADUTA && x.giorni <= GIORNI_AVANTI)).sort((a, b) => (a.giorni === null ? -1e9 : a.giorni) - (b.giorni === null ? -1e9 : b.giorni));
+}
+
 // Libro km degli ultimi 12 mesi: una riga per uscita, come il foglio «Libro Km» degli altri programmi. Funzione pura.
 export function libroKm(veicoli, oggi) {
   const da = new Date(Date.parse(oggi + 'T00:00:00Z') - 365 * 86400000).toISOString().slice(0, 10), righe = [];
@@ -97,17 +120,20 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
     .sort((x, y) => x.campi.data.localeCompare(y.campi.data));
   const ore = riepilogoOre(dati.volontari || [], dati.ore || [], oggi);
   const km = libroKm(dati.veicoli || [], oggi), form = riepilogoFormazione(dati.volontari || [], dati.formazione || [], oggi);
+  const isp = ispezioniControlli(dati.materiali || [], dati.controlli || [], oggi);
   const daConf = (dati.utenti || []).filter(u => (u.campi || {}).emailStato === 'no');
-  const sc = mm.filter(x => x.giorni < 0).length + vv.filter(x => x.giorni < 0).length + rr.filter(x => x.giorni < 0).length;
+  const sc = mm.filter(x => x.giorni < 0).length + vv.filter(x => x.giorni < 0).length + rr.filter(x => x.giorni < 0).length + isp.filter(x => x.giorni === null || x.giorni < 0).length;
   const stato = x => x.giorni < 0 ? 'SCADUTA' : x.giorni === 0 ? 'Scade oggi' : 'In scadenza';
   const colScad = [{ h: 'Chi / cosa', w: 34 }, { h: 'Voce', w: 30 }, { h: 'Data scadenza', w: 14 }, { h: 'Giorni', w: 9 }, { h: 'Stato', w: 13 }];
   const fogli = [
     { nome: 'Riepilogo', colonne: [{ h: 'Voce', w: 44 }, { h: 'Numero', w: 10 }], righe: [
-      ['Scadenze materiali e mezzi', mm.length], ['Scadenze volontari', vv.length], ['Regole di scadenza ricorrenti', rr.length], ['Già scadute (totale)', sc],
+      ['Scadenze materiali e mezzi', mm.length], ['Scadenze volontari', vv.length], ['Regole di scadenza ricorrenti', rr.length], ['Ispezioni e controlli periodici da fare', isp.length], ['Già scadute o mai eseguite (totale)', sc],
       [`Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni`, corsi.length], ['Volontari attivi', ore.length], ['Uscite nel libro km (12 mesi)', km.length], ['Km percorsi (12 mesi)', km.reduce((t, x) => t + (x.dist || 0), 0)], ['Utenti con email da confermare', daConf.length]] },
     { nome: 'Materiali e mezzi', colonne: [{ h: 'Tipo', w: 12 }].concat(colScad), righe: mm.map(x => [x.origine, compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
     { nome: 'Scadenze volontari', colonne: colScad, righe: vv.map(x => [compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
     { nome: 'Regole ricorrenti', colonne: colScad, righe: rr.map(x => [compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
+    { nome: 'Ispezioni e controlli', colonne: [{ h: 'Tipo', w: 20 }, { h: 'Articolo / controllo', w: 36 }, { h: 'Periodicità', w: 28 }, { h: 'Ultima volta', w: 13 }, { h: 'Prossima', w: 13 }, { h: 'Giorni', w: 9 }, { h: 'Stato', w: 16 }],
+      righe: isp.map(x => [x.tipo, x.nome, x.cosa, dataIt(x.ultima), dataIt(x.data), x.giorni, x.giorni === null ? 'MAI ESEGUITA' : stato(x)]) },
     { nome: 'Corsi in programma', colonne: [{ h: 'Data', w: 12 }, { h: 'Ora', w: 8 }, { h: 'Corso', w: 40 }, { h: 'Luogo', w: 28 }], righe: corsi.map(f => [dataIt(f.campi.data), f.campi.ora || '', compatta(f.campi.titolo), compatta(f.campi.luogo)]) },
     { nome: 'Ore volontari', colonne: [{ h: 'Volontario', w: 28 }, { h: 'Ore totali 12 mesi', w: 16 }, { h: 'Emergenza', w: 12 }, { h: 'Manifestazione', w: 15 }, { h: 'Prevenzione', w: 13 }, { h: 'Sede/altro', w: 12 },
       { h: 'Ultima emergenza', w: 16 }, { h: 'Attività emergenza', w: 30 }, { h: 'Ultima manifestazione', w: 20 }, { h: 'Attività manifestazione', w: 30 }, { h: 'Ultima prevenzione', w: 18 }, { h: 'Attività prevenzione', w: 30 }],
@@ -120,9 +146,9 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
     { nome: 'Email da confermare', colonne: [{ h: 'Utente', w: 36 }], righe: daConf.map(u => [String(u.id)]) },
   ];
   const testo = `Riepilogo di ${mese} - Protezione Civile Curtarolo\n\nTutti i dettagli sono nel file Excel allegato (un foglio per argomento).\n\n`
-    + `- Scadenze di materiali e mezzi: ${mm.length}\n- Scadenze dei volontari: ${vv.length}\n- Regole di scadenza ricorrenti: ${rr.length}\n- Già scadute: ${sc}\n`
+    + `- Scadenze di materiali e mezzi: ${mm.length}\n- Ispezioni e controlli periodici da fare: ${isp.length}\n- Scadenze dei volontari: ${vv.length}\n- Regole di scadenza ricorrenti: ${rr.length}\n- Già scadute: ${sc}\n`
     + `- Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni: ${corsi.length}\n- Volontari attivi con le ore degli ultimi 12 mesi: ${ore.length}\n- Uscite nel libro km (12 mesi): ${km.length}\n- Utenti con email da confermare: ${daConf.length}\n\nMessaggio automatico del server di Gestione Emergenze.`;
-  return { fogli, ore, oggetto: `Riepilogo mensile ${mese}: ${mm.length + vv.length + rr.length} scadenze${sc ? ', ' + sc + ' già scadute' : ''}`, testo };
+  return { fogli, ore, oggetto: `Riepilogo mensile ${mese}: ${mm.length + vv.length + rr.length + isp.length} scadenze${sc ? ', ' + sc + ' già scadute' : ''}`, testo };
 }
 
 // Cartella di lavoro Excel con un foglio per argomento. Ritorna un Buffer.
@@ -144,12 +170,12 @@ export async function riepilogoMensile(opz = {}) {
   if (!chiaveServizio(env)) throw new Error('Manca il segreto FIREBASE_SERVICE_ACCOUNT');
   if (!opz.trasporto && !postaAttiva(env)) { log('::warning::Posta NON attiva: mancano i segreti SMTP_USER e SMTP_PASSWORD'); return { saltato: true }; }
   const leggi = async (c) => (await leggiCollezione(c, opz)) || [];
-  const [materiali, veicoli, volontari, formazione, regole, utenti, ruoli, ore] = await Promise.all(['magazzino_materiali', 'veicoli_flotta', 'volontari', 'formazione', 'regole_scadenza', 'utenti_sistema', 'ruoli', 'ore_servizio'].map(leggi));
+  const [materiali, veicoli, volontari, formazione, regole, utenti, ruoli, ore, controlli] = await Promise.all(['magazzino_materiali', 'veicoli_flotta', 'volontari', 'formazione', 'regole_scadenza', 'utenti_sistema', 'ruoli', 'ore_servizio', 'controlli_modelli'].map(leggi));
   // Admin e Coordinatore con un indirizzo vero e non risultato «da confermare» (emailStato = no); chi non e' negli utenti riceve comunque.
   const nonConfermati = new Set(utenti.filter(u => (u.campi || {}).emailStato === 'no').map(u => String(u.id).toLowerCase()));
   const dest = [...new Set(ruoli.filter(r => ['Admin', 'Coordinatore'].includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase()).filter(indirizzoReale).filter(e => !nonConfermati.has(e)))];
   if (!dest.length) { log('::warning::Nessun Admin o Coordinatore con un indirizzo email vero: riepilogo non inviato'); return { saltato: true }; }
-  const r = costruisciRiepilogo({ materiali, veicoli, volontari, formazione, regole, utenti, ore }, oggiIso(opz.ora));
+  const r = costruisciRiepilogo({ materiali, veicoli, volontari, formazione, regole, utenti, ore, controlli }, oggiIso(opz.ora));
   let allegati;
   try { allegati = [{ filename: `riepilogo_mensile_${oggiIso(opz.ora)}.xlsx`, content: await creaExcel(r.fogli), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }]; }
   catch (e) { throw new Error('Excel non creato: ' + (e.message || e)); }   // senza il file la mail sarebbe vuota: meglio un errore visibile

@@ -15,17 +15,19 @@ await assert.rejects(inviaMail(env, { a: 'x@curtarolo.it', oggetto: 'x', testo: 
 assert.match(spiegaErrore({ code: 'EAUTH' }), /password per app/);
 const oggi = '2026-12-19';
 const r = costruisciRiepilogo({
-  materiali: [{ id: 'm1', campi: { nome: 'Estintore', scadenza: '2026-12-30' } }, { id: 'm2', campi: { nome: 'Lontano', scadenza: '2027-06-01' } }],
+  materiali: [{ id: 'm1', campi: { nome: 'Estintore', scadenza: '2026-12-30' } }, { id: 'm3', campi: { codice: 'IMB1', nome: 'Imbrago', ispezioneObbl: true, ispezioneMesi: 12, ultimaIspezione: '2025-12-20' } }, { id: 'm4', campi: { nome: 'Corda', ispezioneObbl: true, ispezioneMesi: 6, dataAcquisto: '2026-06-01' } }, { id: 'm5', campi: { nome: 'Casco', ispezioneObbl: false, ispezioneMesi: 12 } }, { id: 'm2', campi: { nome: 'Lontano', scadenza: '2027-06-01' } }],
   veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', tipologia: 'Autocarro', revisione: '2026-12-10', viaggi: [{ ora: '2026-11-07T09:00:00.000Z', autista: 'Pagetta Nicola', titolo: 'Recupero barriere', kmPartenza: 31757, kmRientro: 31776 }, { ora: '2024-01-01T09:00:00.000Z', km: 5 }] } }],
   volontari: [{ id: 'x1', campi: { nome: 'Mario Rossi', email: 'm@x.it', stato: 'Attivo', idoneita: '2026-12-25' } }],
   formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } },
     { id: 'f2', campi: { titolo: 'Primo soccorso', stato: 'svolta', data: '2026-10-10', ore: 8, orePratica: 3, partecipanti: [{ id: 'x1', nome: 'Mario Rossi', pres: 'p' }, { id: 'zz', nome: 'Esterno', esterno: true }] } },
     { id: 'f3', campi: { titolo: 'Motosega', stato: 'svolta', data: '2026-09-01', ore: 4, orePratica: 4, verifica: true, partecipanti: [{ id: 'x1', pres: 'x', ore: 2, punti: 10 }] } }],
   ore: [{ id: 'o1', campi: { volId: 'x1', nome: 'Mario Rossi', data: '2026-11-20', ore: 3.5, tipo: 'Emergenza', rif: 'Allerta rossa' } }, { id: 'o2', campi: { volId: 'x1', data: '2026-10-03', ore: 4, tipo: 'Servizio programmato', rif: 'Manifestazione: Sagra' } }, { id: 'o3', campi: { nome: 'Mario Rossi', data: '2026-09-01', ore: 2, tipo: 'Servizio programmato', rif: 'Pulizia fossi' } }, { id: 'o4', campi: { volId: 'x1', data: '2024-01-01', ore: 9, tipo: 'Emergenza', rif: 'Vecchia' } }],
+  controlli: [{ id: 'c1', campi: { nome: 'Estintori sede', categoria: 'Sicurezza', periodicita: 180, ultimoControllo: '2026-06-30' } }, { id: 'c2', campi: { nome: 'Radio', periodicita: 30 } }, { id: 'c3', campi: { nome: 'Lontano', periodicita: 365, ultimoControllo: '2026-12-01' } }],
   regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
 }, oggi);
 const fg = n => r.fogli.find(f => f.nome === n);
-assert.equal(fg('Materiali e mezzi').righe.length, 2); assert.ok(!JSON.stringify(r.fogli).includes('Lontano'));
+assert.equal(fg('Materiali e mezzi').righe.length, 2);
+assert.deepEqual(fg('Ispezioni e controlli').righe.map(x => x[1]), ['Radio', 'Corda', 'IMB1 - Imbrago', 'Estintori sede']); assert.ok(!JSON.stringify(r.fogli).includes('Lontano'));
 assert.ok(fg('Materiali e mezzi').righe.some(x => /AB123CD/.test(x[1]) && x[3] === '10/12/2026' && x[5] === 'SCADUTA'));
 assert.ok(fg('Materiali e mezzi').righe.some(x => /Estintore/.test(x[1]) && x[3] === '30/12/2026'));
 assert.equal(fg('Scadenze volontari').righe.length, 1); assert.deepEqual([fg('Scadenze volontari').righe[0][0], fg('Scadenze volontari').righe[0][2]], ['Mario Rossi', '25/12/2026']);
@@ -37,7 +39,8 @@ const o1 = r.ore[0]; assert.equal(o1.tot, 9.5); assert.deepEqual(o1.per, { emerg
 assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif], ['2026-11-20', 'Sagra', 'Pulizia fossi']); assert.equal(o1.dettaglio.length, 3);
 assert.deepEqual(fg('Ore volontari').righe[0].slice(0, 8), ['Mario Rossi', 9.5, 3.5, 4, 2, 0, '20/11/2026', 'Allerta rossa']);
 assert.match(r.testo, /file Excel allegato/); assert.match(r.testo, /Utenti con email da confermare: 1/);
-assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
+assert.equal(fg('Ispezioni e controlli').righe[1][6], 'SCADUTA'); assert.equal(fg('Ispezioni e controlli').righe[2][4], '20/12/2026');
+assert.match(r.oggetto, /dicembre 2026: 7 scadenze, 3 già scadute/);
 try { const xl = await creaExcel(r.fogli); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); const ExcelJS = (await import('exceljs')).default; const w = new ExcelJS.Workbook(); await w.xlsx.load(xl); assert.deepEqual(w.worksheets.map(x => x.name), r.fogli.map(x => x.nome)); assert.equal(w.getWorksheet('Ore volontari').getRow(2).getCell(1).value, 'Mario Rossi'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];
