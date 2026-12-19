@@ -148,7 +148,7 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
   const testo = `Riepilogo di ${mese} - Protezione Civile Curtarolo\n\nTutti i dettagli sono nel file Excel allegato (un foglio per argomento).\n\n`
     + `- Scadenze di materiali e mezzi: ${mm.length}\n- Ispezioni e controlli periodici da fare: ${isp.length}\n- Scadenze dei volontari: ${vv.length}\n- Regole di scadenza ricorrenti: ${rr.length}\n- Già scadute: ${sc}\n`
     + `- Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni: ${corsi.length}\n- Volontari attivi con le ore degli ultimi 12 mesi: ${ore.length}\n- Uscite nel libro km (12 mesi): ${km.length}\n- Utenti con email da confermare: ${daConf.length}\n\nMessaggio automatico del server di Gestione Emergenze.`;
-  return { fogli, ore, oggetto: `Riepilogo mensile ${mese}: ${mm.length + vv.length + rr.length + isp.length} scadenze${sc ? ', ' + sc + ' già scadute' : ''}`, testo };
+  return { fogli, ore, oggetto: `Riepilogo mensile ${mese}`, testo };
 }
 
 // Cartella di lavoro Excel con un foglio per argomento. Ritorna un Buffer.
