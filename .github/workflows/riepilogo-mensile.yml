@@ -35,3 +35,4 @@ jobs:
           SMTP_HOST: ${{ vars.SMTP_HOST }}
           SMTP_PORT: ${{ vars.SMTP_PORT }}
           NOME_MITTENTE: ${{ vars.NOME_MITTENTE }}
+          RIEPILOGO_EXTRA: ${{ vars.RIEPILOGO_EXTRA }}
