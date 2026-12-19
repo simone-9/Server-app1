@@ -179,11 +179,10 @@ export async function riepilogoMensile(opz = {}) {
   let allegati;
   try { allegati = [{ filename: `riepilogo_mensile_${oggiIso(opz.ora)}.xlsx`, content: await creaExcel(r.fogli), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }]; }
   catch (e) { throw new Error('Excel non creato: ' + (e.message || e)); }   // senza il file la mail sarebbe vuota: meglio un errore visibile
-  // una mail per destinatario: gli indirizzi non si vedono tra loro
-  let inviati = 0, errori = [];
-  for (const a of dest) { try { await inviaMail(env, { a, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); inviati++; } catch (e) { errori.push(spiegaErrore(e)); } }
-  if (errori.length && !inviati) throw new Error('Invio non riuscito: ' + errori[0]);
-  if (errori.length) log('::warning::Alcuni invii non riusciti: ' + errori[0]);
+  // una sola mail con tutti i destinatari in copia nascosta (ccn): gli indirizzi non si vedono tra loro
+  try { await inviaMail(env, { ccn: dest, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); }
+  catch (e) { throw new Error('Invio non riuscito: ' + spiegaErrore(e)); }
+  const inviati = dest.length;
   log(`Riepilogo mensile inviato a ${inviati} indirizzi.`);
   return { inviato: inviati };
 }
