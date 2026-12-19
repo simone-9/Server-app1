@@ -73,3 +73,16 @@ console.log('posta: ok');
   assert.equal(r2.inviato, 2); assert.equal(inv[0].attachments[0].filename, 'riepilogo_mensile_2026-12-19.xlsx'); assert.ok(inv[0].attachments[0].content.length > 1000);
 }
 console.log('riepilogo completo: ok');
+
+// email «Domani ci sei»: solo a indirizzi veri e non da confermare, una per volontario
+{
+  const { mailDomaniCiSei, mailPromemoria } = await import('../scripts/calendario-push.mjs');
+  const ev = { tipo: 'promemoria-si', id: 'e1', giorni: 1, c: { tipo: 'Manifestazione', titolo: 'Sagra di paese', data: '2026-12-20', ora: '15:30', luogo: 'Piazza' } };
+  const m = mailDomaniCiSei(ev);
+  assert.equal(m.oggetto, 'Domani ci sei · Manifestazione · Sagra di paese'); assert.match(m.testo, /Quando: 20\/12\/2026 ore 15:30/); assert.match(m.testo, /Dove: Piazza/);
+  const inv = [];
+  const n = await mailPromemoria(ev, ['mario@gmail.com', 'bdg-ab12@badge.curtarolo.it', 'solo@curtarolo.it', 'noconf@gmail.com', 'anna@libero.it'], new Set(['noconf@gmail.com']), { env: { SMTP_USER: 'g@gmail.com', SMTP_PASSWORD: 'x' }, trasporto: { sendMail: async x => inv.push(x) } });
+  assert.equal(n, 2); assert.deepEqual(inv.map(x => x.to), ['mario@gmail.com', 'anna@libero.it']);
+  assert.equal(await mailPromemoria(ev, ['mario@gmail.com'], new Set(), { env: {} }), 0, 'senza segreti non invia');
+}
+console.log('email domani ci sei: ok');

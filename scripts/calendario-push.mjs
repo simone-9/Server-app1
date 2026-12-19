@@ -1,11 +1,12 @@
 // Notifiche push (Firebase Cloud Messaging) del calendario attività, anche ad app chiusa:
 //  - NUOVO EVENTO programmato (esercitazione, manifestazione, prevenzione...) -> a tutti gli utenti (esclusi i Monitor)
-//  - PROMEMORIA «Domani ci sei» il giorno prima a chi ha risposto «Ci sono»
+//  - PROMEMORIA «Domani ci sei» il giorno prima a chi ha risposto «Ci sono» (push e, se la posta del gruppo e' configurata, anche email dalla casella Gmail)
 //  - PROMEMORIA 3 giorni e 1 giorno prima -> a chi non ha ancora risposto «Ci sono / Forse / Non ci sono» (il giorno prima anche a chi ha risposto «Forse»)
 // Gira su GitHub Actions (.github/workflows/calendario-push.yml) ogni 15 minuti e subito quando l'app lo avvia (dopo aver programmato un evento).
 // Legge solo gli eventi recenti o futuri e ricorda in «impostazioni/calendario_push» cio' che ha gia' notificato. I promemoria partono tra le 8 e le 20 (ora italiana).
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
 import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, scriviDocumento } from './push.mjs';
+import { postaAttiva, inviaMail, indirizzoReale, spiegaErrore } from './posta.mjs';
 
 const FINESTRA_NUOVO_MS = 24 * 3600 * 1000;   // un evento programmato da piu' di un giorno non si annuncia piu'
 const GIORNI_PROMEMORIA = [3, 1];
@@ -51,6 +52,24 @@ export function destinatari(ev, ruoli, adesioni, proposte) {
   return tutti.filter(em => !proposti.has(em) && (!risposte.has(em) || (ev.giorni === 1 && risposte.get(em) === 'forse')));
 }
 
+// Email «Domani ci sei» (la push resta il canale principale). Funzione pura.
+export function mailDomaniCiSei(ev) {
+  const c = ev.c, righe = [`${c.titolo}`, `Quando: ${dataIt(c.data)}/${String(c.data).slice(0, 4)}${c.ora && !c.tuttoGiorno ? ' ore ' + c.ora : ''}`];
+  if (c.luogo) righe.push('Dove: ' + compatta(c.luogo));
+  return { oggetto: 'Domani ci sei · ' + breve(c.tipo || 'Evento', 30) + ' · ' + breve(c.titolo, 50),
+    testo: 'Ciao,\nti ricordiamo che domani hai confermato la tua presenza:\n\n' + righe.join('\n') + '\n\nSe non puoi più esserci, aggiorna la risposta dal calendario dell\'app.\n\nProtezione Civile Curtarolo' };
+}
+// Una email per volontario, solo a indirizzi veri e non «da confermare». Non blocca mai le notifiche: se non parte resta un avviso nel registro.
+export async function mailPromemoria(ev, dest, nonConfermati, opz = {}) {
+  const env = opz.env || process.env;
+  if (!opz.trasporto && !postaAttiva(env)) return 0;
+  const m = mailDomaniCiSei(ev); let n = 0;
+  for (const a of dest.filter(x => indirizzoReale(x) && !nonConfermati.has(x))) {
+    try { await inviaMail(env, { a, oggetto: m.oggetto, testo: m.testo }, opz.trasporto); n++; } catch (e) { console.log('::warning::Email promemoria non inviata: ' + spiegaErrore(e)); }
+  }
+  return n;
+}
+
 export function messaggio(ev) {
   const c = ev.c, dove = c.luogo ? ' · ' + breve(c.luogo, 40) : '';
   if (ev.tipo === 'nuovo') return { titolo: 'Nuovo evento · ' + breve(c.tipo || 'Calendario', 30), testo: breve(`${c.titolo} · ${quando(c)}${dove}. Rispondi: Ci sono / Forse / Non ci sono.`, 140), tag: 'calendario-new-' + ev.id, icona: '📅' };
@@ -93,6 +112,10 @@ export async function main(opz = {}) {
       try {
         const e = await inviaPush(m, Object.assign({}, opz, { soloEmail: dest }));
         console.log(`Push ${ev.tipo} «${breve(ev.c.titolo, 30)}»: ${e.inviati}/${e.dispositivi} dispositivi, ${e.rimossi} rimossi`); inviate++;
+        if (ev.tipo === 'promemoria-si' && (opz.trasporto || postaAttiva(opz.env || process.env))) {
+          const nonConf = new Set(((await leggiCollezione('utenti_sistema', opz)) || []).filter(u => (u.campi || {}).emailStato === 'no').map(u => String(u.id).toLowerCase()));
+          const nm = await mailPromemoria(ev, dest, nonConf, opz); if (nm) console.log(`Email «Domani ci sei» «${breve(ev.c.titolo, 30)}»: ${nm} inviate`);
+        }
       } catch (e) {
         errori++; console.log('::error::Push ' + ev.tipo + ' ' + ev.id + ' non inviata: ' + e.message);
         const lista = ev.tipo === 'nuovo' ? nuovo.nuovi : nuovo.promemoria, chiave = ev.tipo === 'nuovo' ? ev.id : ev.id + '|' + (ev.tipo === 'promemoria-si' ? '1si' : ev.giorni);
