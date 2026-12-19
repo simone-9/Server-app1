@@ -14,9 +14,11 @@ assert.match(spiegaErrore({ code: 'EAUTH' }), /password per app/);
 const oggi = '2026-12-19';
 const r = costruisciRiepilogo({
   materiali: [{ id: 'm1', campi: { nome: 'Estintore', scadenza: '2026-12-30' } }, { id: 'm2', campi: { nome: 'Lontano', scadenza: '2027-06-01' } }],
-  veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', revisione: '2026-12-10' } }],
+  veicoli: [{ id: 'v1', campi: { targa: 'AB123CD', modello: 'Doblo', tipologia: 'Autocarro', revisione: '2026-12-10', viaggi: [{ ora: '2026-11-07T09:00:00.000Z', autista: 'Pagetta Nicola', titolo: 'Recupero barriere', kmPartenza: 31757, kmRientro: 31776 }, { ora: '2024-01-01T09:00:00.000Z', km: 5 }] } }],
   volontari: [{ id: 'x1', campi: { nome: 'Mario Rossi', email: 'm@x.it', stato: 'Attivo', idoneita: '2026-12-25' } }],
-  formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } }],
+  formazione: [{ id: 'f1', campi: { titolo: 'Corso AIB', stato: 'programmata', data: '2027-01-05', ora: '20:30', luogo: 'Sede' } },
+    { id: 'f2', campi: { titolo: 'Primo soccorso', stato: 'svolta', data: '2026-10-10', ore: 8, orePratica: 3, partecipanti: [{ id: 'x1', nome: 'Mario Rossi', pres: 'p' }, { id: 'zz', nome: 'Esterno', esterno: true }] } },
+    { id: 'f3', campi: { titolo: 'Motosega', stato: 'svolta', data: '2026-09-01', ore: 4, orePratica: 4, verifica: true, partecipanti: [{ id: 'x1', pres: 'x', ore: 2, punti: 10 }] } }],
   ore: [{ id: 'o1', campi: { volId: 'x1', nome: 'Mario Rossi', data: '2026-11-20', ore: 3.5, tipo: 'Emergenza', rif: 'Allerta rossa' } }, { id: 'o2', campi: { volId: 'x1', data: '2026-10-03', ore: 4, tipo: 'Servizio programmato', rif: 'Manifestazione: Sagra' } }, { id: 'o3', campi: { nome: 'Mario Rossi', data: '2026-09-01', ore: 2, tipo: 'Servizio programmato', rif: 'Pulizia fossi' } }, { id: 'o4', campi: { volId: 'x1', data: '2024-01-01', ore: 9, tipo: 'Emergenza', rif: 'Vecchia' } }],
   regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
 }, oggi);
@@ -26,6 +28,8 @@ assert.ok(fg('Materiali e mezzi').righe.some(x => /AB123CD/.test(x[1]) && x[3] =
 assert.ok(fg('Materiali e mezzi').righe.some(x => /Estintore/.test(x[1]) && x[3] === '30/12/2026'));
 assert.equal(fg('Scadenze volontari').righe.length, 1); assert.deepEqual([fg('Scadenze volontari').righe[0][0], fg('Scadenze volontari').righe[0][2]], ['Mario Rossi', '25/12/2026']);
 assert.deepEqual(fg('Corsi in programma').righe[0], ['05/01/2027', '20:30', 'Corso AIB', 'Sede']);
+assert.deepEqual(fg('Libro Km').righe, [['07/11/2026', 'Doblo [Autocarro] (AB123CD)', 'Pagetta Nicola', 'Recupero barriere', 31757, 31776, 19]]);
+assert.deepEqual(fg('Formazione').righe, [['Mario Rossi', 1, 2, 5, 5, 10]]);   // Primo soccorso 8h (3 pratica) + Motosega 2h tutte di pratica; Motosega: 10/20 = 50% sotto soglia, niente certificato
 assert.equal(fg('Email da confermare').righe.length, 1);
 const o1 = r.ore[0]; assert.equal(o1.tot, 9.5); assert.deepEqual(o1.per, { emerg: 3.5, manif: 4, prev: 2, altro: 0 });
 assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif], ['2026-11-20', 'Sagra', 'Pulizia fossi']); assert.equal(o1.dettaglio.length, 3);
