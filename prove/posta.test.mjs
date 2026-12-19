@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 const { inviaMail, postaAttiva, indirizzoReale, spiegaErrore } = await import('../scripts/posta.mjs');
-const { costruisciRiepilogo, creaExcelOre } = await import('../scripts/riepilogo-mensile.mjs');
+const { costruisciRiepilogo, creaExcel } = await import('../scripts/riepilogo-mensile.mjs');
 const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
 assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
 assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
@@ -20,14 +20,19 @@ const r = costruisciRiepilogo({
   ore: [{ id: 'o1', campi: { volId: 'x1', nome: 'Mario Rossi', data: '2026-11-20', ore: 3.5, tipo: 'Emergenza', rif: 'Allerta rossa' } }, { id: 'o2', campi: { volId: 'x1', data: '2026-10-03', ore: 4, tipo: 'Servizio programmato', rif: 'Manifestazione: Sagra' } }, { id: 'o3', campi: { nome: 'Mario Rossi', data: '2026-09-01', ore: 2, tipo: 'Servizio programmato', rif: 'Pulizia fossi' } }, { id: 'o4', campi: { volId: 'x1', data: '2024-01-01', ore: 9, tipo: 'Emergenza', rif: 'Vecchia' } }],
   regole: [], utenti: [{ campi: { emailStato: 'no' } }, { campi: { emailStato: 'si' } }],
 }, oggi);
-assert.match(r.testo, /Estintore.*30\/12\/2026/); assert.ok(!/Lontano/.test(r.testo));
-assert.match(r.testo, /AB123CD.*SCADUTA il 10\/12\/2026/); assert.match(r.testo, /Mario Rossi: .*25\/12\/2026/);
-assert.match(r.testo, /05\/01\/2027 ore 20:30: Corso AIB \(Sede\)/); assert.match(r.testo, /EMAIL DA CONFERMARE\n1 /);
-assert.match(r.testo, /ORE DEI VOLONTARI\nNel file Excel allegato.*\(1 volontari attivi\)/);
+const fg = n => r.fogli.find(f => f.nome === n);
+assert.equal(fg('Materiali e mezzi').righe.length, 2); assert.ok(!JSON.stringify(r.fogli).includes('Lontano'));
+assert.ok(fg('Materiali e mezzi').righe.some(x => /AB123CD/.test(x[1]) && x[3] === '10/12/2026' && x[5] === 'SCADUTA'));
+assert.ok(fg('Materiali e mezzi').righe.some(x => /Estintore/.test(x[1]) && x[3] === '30/12/2026'));
+assert.equal(fg('Scadenze volontari').righe.length, 1); assert.deepEqual([fg('Scadenze volontari').righe[0][0], fg('Scadenze volontari').righe[0][2]], ['Mario Rossi', '25/12/2026']);
+assert.deepEqual(fg('Corsi in programma').righe[0], ['05/01/2027', '20:30', 'Corso AIB', 'Sede']);
+assert.equal(fg('Email da confermare').righe.length, 1);
 const o1 = r.ore[0]; assert.equal(o1.tot, 9.5); assert.deepEqual(o1.per, { emerg: 3.5, manif: 4, prev: 2, altro: 0 });
 assert.deepEqual([o1.ultima.emerg.data, o1.ultima.manif.rif, o1.ultima.prev.rif], ['2026-11-20', 'Sagra', 'Pulizia fossi']); assert.equal(o1.dettaglio.length, 3);
-try { const xl = await creaExcelOre(r.ore, oggi); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
+assert.deepEqual(fg('Ore volontari').righe[0].slice(0, 8), ['Mario Rossi', 9.5, 3.5, 4, 2, 0, '20/11/2026', 'Allerta rossa']);
+assert.match(r.testo, /file Excel allegato/); assert.match(r.testo, /Utenti con email da confermare: 1/);
 assert.match(r.oggetto, /dicembre 2026: 3 scadenze, 1 già scadute/);
+try { const xl = await creaExcel(r.fogli); assert.ok(xl.length > 1000 && xl.slice(0, 2).toString() === 'PK', 'xlsx valido'); const ExcelJS = (await import('exceljs')).default; const w = new ExcelJS.Workbook(); await w.xlsx.load(xl); assert.deepEqual(w.worksheets.map(x => x.name), r.fogli.map(x => x.nome)); assert.equal(w.getWorksheet('Ore volontari').getRow(2).getCell(1).value, 'Mario Rossi'); } catch (e) { if (!/Cannot find package/.test(String(e.message))) throw e; console.log('exceljs non installato: prova xlsx saltata'); }
 // rimanda via Gmail: Firebase crea solo il link, la mail parte dal gruppo
 const k = { project_id: 'p' }; const chiam = [];
 const f = async (u, o) => { chiam.push(u); if (u.includes('batchGet')) return { ok: true, json: async () => ({ users: [{ email: 'a@b.it', localId: 'u1', emailVerified: false }] }) };
