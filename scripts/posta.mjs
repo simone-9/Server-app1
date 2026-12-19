@@ -3,8 +3,12 @@
 // Facoltativi (variabili del repository): SMTP_HOST (predefinito smtp.gmail.com), SMTP_PORT (predefinita 465), NOME_MITTENTE.
 export const postaAttiva = (env = process.env) => !!(env.SMTP_USER && env.SMTP_PASSWORD);
 
-// Indirizzi finti usati dall'app per i nomi utente senza email (non ricevono posta)
-export const indirizzoReale = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || '')) && !/@(curtarolo\.it|pc-gruppi\.it)$/i.test(String(e));
+// Indirizzi finti usati dall'app (nomi utente semplici @curtarolo.it, utenti creati con badge bdg-...@badge.curtarolo.it, @pc-gruppi.it):
+// qualunque dominio interno (anche sottodomini) o indirizzo bdg-* non riceve posta.
+export const indirizzoReale = (e) => {
+  const x = String(e || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && !/@([a-z0-9-]+\.)*(curtarolo\.it|pc-gruppi\.it)$/.test(x) && !/^bdg-/.test(x);
+};
 
 export async function creaTrasporto(env = process.env) {
   if (!postaAttiva(env)) throw new Error('Segreti SMTP_USER e SMTP_PASSWORD mancanti');

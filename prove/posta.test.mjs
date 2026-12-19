@@ -4,6 +4,8 @@ const { costruisciRiepilogo, creaExcel } = await import('../scripts/riepilogo-me
 const { rimandaConGmail } = await import('../scripts/verifica-email.mjs');
 assert.equal(postaAttiva({}), false); assert.equal(await inviaMail({}, { a: 'a@b.it', oggetto: 'x', testo: 'y' }), false, 'senza segreti non invia');
 assert.ok(!indirizzoReale('mario@curtarolo.it') && !indirizzoReale('mario') && indirizzoReale('mario@gmail.com'));
+for (const f of ['bdg-eb1014c6f85a12b92d653bdd@badge.curtarolo.it', 'x@badge.curtarolo.it', 'x@PC-gruppi.it', 'bdg-1@gmail.com']) assert.ok(!indirizzoReale(f), f);
+assert.ok(indirizzoReale('chiumenti.paolo@gmail.com') && indirizzoReale('x@curtarolo.com'));
 const sent = []; const tr = { sendMail: async m => sent.push(m) };
 const env = { SMTP_USER: 'gruppo@gmail.com', SMTP_PASSWORD: 'x' };
 assert.equal(await inviaMail(env, { a: ['a@b.it', 'x@curtarolo.it'], oggetto: 'Og\ngetto', testo: 'Ciao <b>', link: 'https://x.it/?a=1&b=2' }, tr), true);
@@ -44,3 +46,27 @@ const f = async (u, o) => { chiam.push(u); if (u.includes('batchGet')) return { 
 sent.length = 0; await rimandaConGmail(k, {}, f, 'a@b.it', env, tr);
 assert.equal(sent.length, 1); assert.equal(sent[0].to, 'a@b.it'); assert.ok(sent[0].text.includes('oobCode=Z')); assert.ok(!chiam.some(u => u.includes('signInWithCustomToken')));
 console.log('posta: ok');
+
+// prova completa del riepilogo con Firestore finto: niente indirizzi finti, niente utenti da confermare, una mail per destinatario
+{
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { riepilogoMensile } = await import('../scripts/riepilogo-mensile.mjs');
+  const kk = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const S = v => ({ stringValue: v });
+  const doc = (id, campi) => ({ name: 'projects/p/databases/(default)/documents/x/' + id, fields: Object.fromEntries(Object.entries(campi).map(([k, v]) => [k, S(v)])) });
+  const dati = {
+    ruoli: [doc('bdg-eb1014c6f85a12b92d653bdd@badge.curtarolo.it', { role: 'Coordinatore' }), doc('mario@curtarolo.it', { role: 'Admin' }), doc('chiumenti.paolo@gmail.com', { role: 'Coordinatore' }), doc('simokikko@gmail.com', { role: 'Admin' }), doc('nonconf@gmail.com', { role: 'Admin' }), doc('volontario@gmail.com', { role: 'Volontario' })],
+    utenti_sistema: [doc('nonconf@gmail.com', { emailStato: 'no' }), doc('simokikko@gmail.com', { emailStato: 'si' })],
+  };
+  const f = async (u) => {
+    if (u.includes('oauth2.googleapis.com')) return { ok: true, json: async () => ({ access_token: 't' }) };
+    const coll = (u.match(/documents\/(?:gruppi\/[^/]+\/)?([a-z_]+)\?/) || [])[1];
+    return { ok: true, status: 200, json: async () => ({ documents: dati[coll] || [] }) };
+  };
+  const inv = []; const tr = { sendMail: async m => inv.push(m) };
+  const log = [];
+  const r2 = await riepilogoMensile({ env: { FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b.c', private_key: kk, project_id: 'p' }), SMTP_USER: 'g@gmail.com', SMTP_PASSWORD: 'x' }, fetch: f, trasporto: tr, log: m => log.push(m), ora: Date.parse('2026-12-19T09:00:00Z') });
+  assert.deepEqual(inv.map(m => m.to).sort(), ['chiumenti.paolo@gmail.com', 'simokikko@gmail.com']);
+  assert.equal(r2.inviato, 2); assert.equal(inv[0].attachments[0].filename, 'riepilogo_mensile_2026-12-19.xlsx'); assert.ok(inv[0].attachments[0].content.length > 1000);
+}
+console.log('riepilogo completo: ok');
