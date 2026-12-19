@@ -145,15 +145,21 @@ export async function riepilogoMensile(opz = {}) {
   if (!opz.trasporto && !postaAttiva(env)) { log('::warning::Posta NON attiva: mancano i segreti SMTP_USER e SMTP_PASSWORD'); return { saltato: true }; }
   const leggi = async (c) => (await leggiCollezione(c, opz)) || [];
   const [materiali, veicoli, volontari, formazione, regole, utenti, ruoli, ore] = await Promise.all(['magazzino_materiali', 'veicoli_flotta', 'volontari', 'formazione', 'regole_scadenza', 'utenti_sistema', 'ruoli', 'ore_servizio'].map(leggi));
-  const dest = ruoli.filter(r => ['Admin', 'Coordinatore'].includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase()).filter(indirizzoReale);
+  // Admin e Coordinatore con un indirizzo vero e non risultato «da confermare» (emailStato = no); chi non e' negli utenti riceve comunque.
+  const nonConfermati = new Set(utenti.filter(u => (u.campi || {}).emailStato === 'no').map(u => String(u.id).toLowerCase()));
+  const dest = [...new Set(ruoli.filter(r => ['Admin', 'Coordinatore'].includes(String((r.campi || {}).role || '').trim())).map(r => String(r.id).toLowerCase()).filter(indirizzoReale).filter(e => !nonConfermati.has(e)))];
   if (!dest.length) { log('::warning::Nessun Admin o Coordinatore con un indirizzo email vero: riepilogo non inviato'); return { saltato: true }; }
   const r = costruisciRiepilogo({ materiali, veicoli, volontari, formazione, regole, utenti, ore }, oggiIso(opz.ora));
   let allegati;
   try { allegati = [{ filename: `riepilogo_mensile_${oggiIso(opz.ora)}.xlsx`, content: await creaExcel(r.fogli), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }]; }
   catch (e) { throw new Error('Excel non creato: ' + (e.message || e)); }   // senza il file la mail sarebbe vuota: meglio un errore visibile
-  try { await inviaMail(env, { a: dest, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); } catch (e) { throw new Error('Invio non riuscito: ' + spiegaErrore(e)); }
-  log(`Riepilogo mensile inviato a ${dest.length} indirizzi.`);
-  return { inviato: dest.length };
+  // una mail per destinatario: gli indirizzi non si vedono tra loro
+  let inviati = 0, errori = [];
+  for (const a of dest) { try { await inviaMail(env, { a, oggetto: r.oggetto, testo: r.testo, allegati }, opz.trasporto); inviati++; } catch (e) { errori.push(spiegaErrore(e)); } }
+  if (errori.length && !inviati) throw new Error('Invio non riuscito: ' + errori[0]);
+  if (errori.length) log('::warning::Alcuni invii non riusciti: ' + errori[0]);
+  log(`Riepilogo mensile inviato a ${inviati} indirizzi.`);
+  return { inviato: inviati };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
