@@ -7,16 +7,16 @@ import { chiaveServizio, leggiCollezione } from './push.mjs';
 import { elencoScadenze, scadenzeVolontari, scadenzeRegole } from './scadenze-push.mjs';
 import { postaAttiva, inviaMail, indirizzoReale, spiegaErrore } from './posta.mjs';
 
-const GIORNI_AVANTI = 31, MAX_SCADUTA = 90;
+const GIORNI_AVANTI = 31;
 const compatta = t => String(t || '').replace(/\s+/g, ' ').trim();
 const oggiIso = (ora = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date(ora));
 const giorniA = (oggi, iso) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(oggi + 'T00:00:00Z')) / 86400000);
 const dataIt = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
-// Tiene le scadenze scadute da poco o in arrivo nel mese, in ordine di data. Funzione pura.
+// Tiene TUTTE le scadenze gia' scadute e non rinnovate (senza limite di tempo) e quelle in arrivo nel mese, in ordine di data. Funzione pura.
 export function nelMese(elenco, oggi) {
-  return elenco.map(s => Object.assign({}, s, { giorni: giorniA(oggi, s.data) })).filter(s => s.giorni >= -MAX_SCADUTA && s.giorni <= GIORNI_AVANTI).sort((a, b) => a.giorni - b.giorni);
+  return elenco.map(s => Object.assign({}, s, { giorni: giorniA(oggi, s.data) })).filter(s => s.giorni <= GIORNI_AVANTI).sort((a, b) => a.giorni - b.giorni);
 }
 
 // Tipo di attivita' come nell'app (dvTipoOra): Emergenza ed Esercitazione = emergenza; Servizio programmato di una manifestazione = manifestazione;
@@ -67,8 +67,8 @@ export function ispezioniControlli(materiali, modelli, oggi) {
     const ult = okData(c.ultimoControllo) ? String(c.ultimoControllo).slice(0, 10) : '', per = parseInt(c.periodicita, 10) || 30;
     voce('Controllo periodico', compatta(c.nome), `${compatta(c.categoria)}${c.categoria ? ', ' : ''}ogni ${per} giorni`, ult, ult ? new Date(Date.parse(ult + 'T12:00:00Z') + per * 86400000).toISOString().slice(0, 10) : '');
   }
-  // da fare: mai eseguite, scadute da meno di 90 giorni o in arrivo nel mese
-  return out.filter(x => x.giorni === null || (x.giorni >= -MAX_SCADUTA && x.giorni <= GIORNI_AVANTI)).sort((a, b) => (a.giorni === null ? -1e9 : a.giorni) - (b.giorni === null ? -1e9 : b.giorni));
+  // da fare: mai eseguite, gia' scadute (qualsiasi ritardo) o in arrivo nel mese
+  return out.filter(x => x.giorni === null || x.giorni <= GIORNI_AVANTI).sort((a, b) => (a.giorni === null ? -1e9 : a.giorni) - (b.giorni === null ? -1e9 : b.giorni));
 }
 
 // Libro km degli ultimi 12 mesi: una riga per uscita, come il foglio «Libro Km» degli altri programmi. Funzione pura.
@@ -124,11 +124,18 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
   const daConf = (dati.utenti || []).filter(u => (u.campi || {}).emailStato === 'no');
   const sc = mm.filter(x => x.giorni < 0).length + vv.filter(x => x.giorni < 0).length + rr.filter(x => x.giorni < 0).length + isp.filter(x => x.giorni === null || x.giorni < 0).length;
   const stato = x => x.giorni < 0 ? 'SCADUTA' : x.giorni === 0 ? 'Scade oggi' : 'In scadenza';
+  // arretrato: tutto cio' che e' scaduto e non rinnovato (o mai eseguito), dal piu' vecchio
+  const arretrato = [].concat(mm.filter(x => x.giorni < 0).map(x => [x.origine, compatta(x.nome), compatta(x.cosa), dataIt(x.data), -x.giorni]),
+    vv.filter(x => x.giorni < 0).map(x => ['Volontario', compatta(x.nome), compatta(x.cosa), dataIt(x.data), -x.giorni]),
+    rr.filter(x => x.giorni < 0).map(x => ['Regola ricorrente', compatta(x.nome), compatta(x.cosa), dataIt(x.data), -x.giorni]),
+    isp.filter(x => x.giorni === null || x.giorni < 0).map(x => [x.tipo, x.nome, x.cosa, x.giorni === null ? 'mai eseguita' : dataIt(x.data), x.giorni === null ? null : -x.giorni]))
+    .sort((p, q) => (q[4] === null ? 1e9 : q[4]) - (p[4] === null ? 1e9 : p[4]));
   const colScad = [{ h: 'Chi / cosa', w: 34 }, { h: 'Voce', w: 30 }, { h: 'Data scadenza', w: 14 }, { h: 'Giorni', w: 9 }, { h: 'Stato', w: 13 }];
   const fogli = [
-    { nome: 'Riepilogo', colonne: [{ h: 'Voce', w: 44 }, { h: 'Numero', w: 10 }], righe: [
-      ['Scadenze materiali e mezzi', mm.length], ['Scadenze volontari', vv.length], ['Regole di scadenza ricorrenti', rr.length], ['Ispezioni e controlli periodici da fare', isp.length], ['Già scadute o mai eseguite (totale)', sc],
-      [`Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni`, corsi.length], ['Volontari attivi', ore.length], ['Uscite nel libro km (12 mesi)', km.length], ['Km percorsi (12 mesi)', km.reduce((t, x) => t + (x.dist || 0), 0)], ['Utenti con email da confermare', daConf.length]] },
+    { nome: 'Riepilogo', dataIt: dataIt(oggi), urgente: (sc + daConf.length) > 0, avviso: (sc + daConf.length) > 0 ? `DA FARE: ${sc} voce/i scaduta/e o mai eseguita/e - ${daConf.length} email da confermare` : 'Tutto in regola: nessuna scadenza urgente.', colonne: [{ h: 'Voce', w: 44 }, { h: 'Numero', w: 10 }], righe: [
+      ['Scadenze materiali e mezzi', mm.length, 'Materiali e mezzi', true], ['Scadenze volontari', vv.length, 'Scadenze volontari', true], ['Regole di scadenza ricorrenti', rr.length, 'Regole ricorrenti', true], ['Ispezioni e controlli periodici da fare', isp.length, 'Ispezioni e controlli', true], ['Già scadute o mai eseguite (totale)', sc, 'Scadute da rinnovare', true],
+      [`Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni`, corsi.length, 'Corsi in programma'], ['Volontari attivi', ore.length, 'Ore volontari'], ['Uscite nel libro km (12 mesi)', km.length, 'Libro Km'], ['Km percorsi (12 mesi)', km.reduce((t, x) => t + (x.dist || 0), 0)], ['Utenti con email da confermare', daConf.length, 'Email da confermare', true]] },
+    { nome: 'Scadute da rinnovare', colonne: [{ h: 'Tipo', w: 22 }, { h: 'Chi / cosa', w: 36 }, { h: 'Voce', w: 32 }, { h: 'Data scadenza', w: 14 }, { h: 'Giorni di ritardo', w: 14 }], righe: arretrato, rosso: true },
     { nome: 'Materiali e mezzi', colonne: [{ h: 'Tipo', w: 12 }].concat(colScad), righe: mm.map(x => [x.origine, compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
     { nome: 'Scadenze volontari', colonne: colScad, righe: vv.map(x => [compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
     { nome: 'Regole ricorrenti', colonne: colScad, righe: rr.map(x => [compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
@@ -152,15 +159,60 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
 }
 
 // Cartella di lavoro Excel con un foglio per argomento. Ritorna un Buffer.
+// Prima riga = intestazioni (cosi' filtri e ordinamento funzionano); date vere, zeri come "–", fogli vuoti con una scritta, stampa A4 adattata alla pagina.
+const NAVY = 'FF1F3A5F', GRIGIO = 'FFF2F4F7', ROSSO_CH = 'FFF8D7DA', GIALLO_CH = 'FFFFF3CD';
 export async function creaExcel(fogli) {
   const mod = await import('exceljs'), ExcelJS = mod.default || mod;
   const wb = new ExcelJS.Workbook(); wb.creator = 'Gestione Emergenze';
+  const lato = { style: 'thin', color: { argb: 'FFD0D5DD' } }, bordo = { top: lato, bottom: lato, left: lato, right: lato };
+  const comeData = v => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(typeof v === 'string' ? v : ''); return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])) : v; };
+  const intest = (ws, n) => { const r = ws.getRow(1); r.height = 30; r.eachCell({ includeEmpty: true }, (c, i) => { if (i > n) return; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = bordo; }); };
+  const stampa = (ws, orient) => { ws.pageSetup = { paperSize: 9, orientation: orient, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' }; ws.headerFooter.oddFooter = '&C&A - pagina &P di &N'; };
+  const urgenti = fogli.find(f => f.nome === 'Riepilogo');
   for (const f of fogli) {
-    const ws = wb.addWorksheet(f.nome);
-    ws.columns = f.colonne.map((c, i) => ({ header: c.h, key: 'c' + i, width: c.w }));
-    for (const r of f.righe) ws.addRow(r);
-    ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }];
-    if (f.righe.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: f.colonne.length } };
+    if (f.nome === 'Riepilogo') {
+      const ws = wb.addWorksheet('Riepilogo', { views: [{ showGridLines: false }], properties: { tabColor: { argb: NAVY } } });
+      ws.columns = [{ width: 46 }, { width: 14 }, { width: 30 }];
+      ws.getCell('A1').value = 'Protezione Civile Curtarolo - Riepilogo mensile'; ws.getCell('A1').font = { bold: true, size: 16, color: { argb: NAVY } };
+      ws.getCell('A2').value = `Situazione al ${f.dataIt} - generato automaticamente da Gestione Emergenze`; ws.getCell('A2').font = { italic: true, color: { argb: 'FF667085' } };
+      ws.mergeCells('A4:C4'); const b = ws.getCell('A4'); b.value = f.avviso; b.font = { bold: true, size: 12, color: { argb: f.urgente ? 'FF842029' : 'FF0F5132' } };
+      b.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: f.urgente ? ROSSO_CH : 'FFD1E7DD' } }; b.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(4).height = 28;
+      ws.addRow([]); const h = ws.addRow(['Voce', 'Numero', 'Vai al foglio']); h.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.border = bordo; });
+      for (const [voce, num, foglio, urg] of f.righe) {
+        const r = ws.addRow([voce, num, foglio ? '-> ' + foglio : '']); r.eachCell({ includeEmpty: true }, c => { c.border = bordo; });
+        r.getCell(2).numFmt = '#,##0;-#,##0;"–"'; r.getCell(2).alignment = { horizontal: 'right' };
+        if (foglio) r.getCell(3).value = { text: '-> ' + foglio, hyperlink: `#'${foglio}'!A1` }, r.getCell(3).font = { color: { argb: 'FF0563C1' }, underline: true };
+        if (urg && num) [1, 2].forEach(i => { r.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ROSSO_CH } }; r.getCell(i).font = { bold: true, color: { argb: 'FF842029' } }; });
+      }
+      ws.addRow([]); ws.addRow(['Righe rosse = richiedono un intervento; "–" = nessun dato; linguetta grigia = foglio vuoto questo mese.']).getCell(1).font = { italic: true, color: { argb: 'FF667085' } };
+      ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 }; continue;
+    }
+    const n = f.colonne.length, vuoto = !f.righe.length;
+    const ws = wb.addWorksheet(f.nome, { views: [{ state: 'frozen', ySplit: 1, showGridLines: false }], properties: { tabColor: { argb: vuoto ? 'FFBFBFBF' : (f.rosso || f.colonne.some(c => c.h === 'Stato') ? 'FFC0392B' : NAVY) } } });
+    ws.columns = f.colonne.map((c, i) => ({ header: c.h, key: 'c' + i, width: Math.max(c.w, 10) }));
+    if (vuoto) { ws.addRow(['Nessuna voce da segnalare questo mese.']).getCell(1).font = { italic: true, color: { argb: 'FF667085' } }; }
+    f.righe.forEach((riga, k) => {
+      const r = ws.addRow(riga.map((v, j) => (v === '' || v === undefined ? null : (f.nome === 'Ispezioni e controlli' && j === 3 && v === null ? 'mai eseguita' : comeData(v)))));
+      r.eachCell({ includeEmpty: true }, (c, i) => {
+        if (i > n) return; c.border = bordo;
+        if (c.value instanceof Date) { c.numFmt = 'dd/mm/yyyy'; c.alignment = { horizontal: 'center' }; }
+        else if (typeof c.value === 'number') { c.numFmt = Number.isInteger(c.value) ? '#,##0;-#,##0;"–"' : '#,##0.0;-#,##0.0;"–"'; c.alignment = { horizontal: 'right' }; }
+        else c.alignment = { vertical: 'top', wrapText: true };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: f.rosso ? 'FFFDECEC' : (k % 2 ? GRIGIO : 'FFFFFFFF') } };
+      });
+    });
+    intest(ws, n);
+    if (!vuoto) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: n } };
+    const iS = f.colonne.findIndex(c => c.h === 'Stato');
+    if (iS >= 0 && !vuoto) { const col = String.fromCharCode(65 + iS), rng = `${col}2:${col}${f.righe.length + 1}`;
+      ws.addConditionalFormatting({ ref: rng, rules: [
+        { type: 'expression', formulae: [`ISNUMBER(SEARCH("SCAD",${col}2))*NOT(ISNUMBER(SEARCH("IN SCAD",${col}2)))+ISNUMBER(SEARCH("MAI",${col}2))`], priority: 1, style: { font: { bold: true, color: { argb: 'FF842029' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ROSSO_CH } } } },
+        { type: 'expression', formulae: [`ISNUMBER(SEARCH("Scade oggi",${col}2))+ISNUMBER(SEARCH("In scadenza",${col}2))`], priority: 2, style: { font: { bold: true, color: { argb: 'FF664D03' } }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: GIALLO_CH } } } }] }); }
+    if (['Ore volontari', 'Formazione'].includes(f.nome) && !vuoto) {
+      const t = ws.addRow(['TOTALE'].concat(f.colonne.slice(1).map((c, j) => (typeof f.righe[0][j + 1] === 'number' ? { formula: `SUM(${String.fromCharCode(66 + j)}2:${String.fromCharCode(66 + j)}${f.righe.length + 1})` } : null))));
+      t.font = { bold: true }; t.eachCell({ includeEmpty: true }, (c, i) => { if (i > n) return; c.border = { top: { style: 'medium', color: { argb: NAVY } } }; if (i > 1) c.numFmt = '#,##0.0;-#,##0.0;"–"'; });
+    }
+    stampa(ws, 'landscape');
   }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
