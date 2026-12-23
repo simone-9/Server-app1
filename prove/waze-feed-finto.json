@@ -1,0 +1,189 @@
+{
+ "alerts": [
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "reportRating": 3,
+   "confidence": 5,
+   "reliability": 8,
+   "type": "ACCIDENT",
+   "uuid": "a-0001",
+   "roadType": 2,
+   "magvar": 90,
+   "subtype": "ACCIDENT_MINOR",
+   "street": "Via Roma",
+   "location": {
+    "x": 11.862,
+    "y": 45.514
+   },
+   "pubMillis": 1798040700000,
+   "reportDescription": "",
+   "nThumbsUp": 2
+  },
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "reportRating": 2,
+   "confidence": 0,
+   "reliability": 6,
+   "type": "HAZARD",
+   "uuid": "a-0002",
+   "roadType": 2,
+   "magvar": 10,
+   "subtype": "HAZARD_ON_ROAD_OBJECT",
+   "street": "Via Po",
+   "location": {
+    "x": 11.868,
+    "y": 45.518
+   },
+   "pubMillis": 1798040100000,
+   "reportDescription": "Oggetto sulla carreggiata",
+   "nThumbsUp": 0
+  },
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "type": "JAM",
+   "uuid": "a-0003",
+   "subtype": "JAM_HEAVY_TRAFFIC",
+   "street": "SP13",
+   "location": {
+    "x": 11.866,
+    "y": 45.513
+   },
+   "pubMillis": 1798040940000
+  },
+  {
+   "country": "IT",
+   "city": "Roma",
+   "type": "HAZARD",
+   "uuid": "a-0004",
+   "subtype": "HAZARD_ON_ROAD_POT_HOLE",
+   "street": "Via Appia",
+   "location": {
+    "x": 12.5,
+    "y": 41.9
+   },
+   "pubMillis": 1798040940000
+  },
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "type": "ROAD_CLOSED",
+   "uuid": "a-0005",
+   "subtype": "ROAD_CLOSED_EVENT",
+   "street": "Via Dante",
+   "location": {
+    "x": 11.86,
+    "y": 45.51
+   },
+   "pubMillis": 1798039800000
+  }
+ ],
+ "jams": [
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "level": 3,
+   "speedKMH": 14.4,
+   "length": 420,
+   "turnType": "NONE",
+   "uuid": "j-0001",
+   "endNode": "Via Roma",
+   "speed": 4.0,
+   "roadType": 2,
+   "delay": 96,
+   "street": "SP13",
+   "pubMillis": 1798040880000,
+   "type": "NONE",
+   "startNode": "Via Po",
+   "line": [
+    {
+     "x": 11.866,
+     "y": 45.512
+    },
+    {
+     "x": 11.8672,
+     "y": 45.5133
+    },
+    {
+     "x": 11.869,
+     "y": 45.5148
+    }
+   ],
+   "blockingAlertUuid": ""
+  },
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "level": 5,
+   "speedKMH": 0,
+   "length": 150,
+   "turnType": "NONE",
+   "uuid": "j-0002",
+   "speed": 0,
+   "roadType": 1,
+   "delay": -1,
+   "street": "Via Dante",
+   "pubMillis": 1798040400000,
+   "type": "NONE",
+   "line": [
+    {
+     "x": 11.86,
+     "y": 45.51
+    },
+    {
+     "x": 11.861,
+     "y": 45.511
+    }
+   ]
+  },
+  {
+   "country": "IT",
+   "city": "Roma",
+   "level": 2,
+   "speedKMH": 20,
+   "length": 300,
+   "uuid": "j-0003",
+   "delay": 40,
+   "street": "GRA",
+   "pubMillis": 1798040940000,
+   "line": [
+    {
+     "x": 12.5,
+     "y": 41.9
+    },
+    {
+     "x": 12.51,
+     "y": 41.91
+    }
+   ]
+  },
+  {
+   "country": "IT",
+   "city": "Curtarolo",
+   "level": 0,
+   "speedKMH": 50,
+   "length": 100,
+   "uuid": "j-0004",
+   "delay": 0,
+   "street": "Via Libera",
+   "pubMillis": 1798040940000,
+   "line": [
+    {
+     "x": 11.865,
+     "y": 45.515
+    },
+    {
+     "x": 11.866,
+     "y": 45.516
+    }
+   ]
+  }
+ ],
+ "irregularities": [],
+ "startTimeMillis": 1798040940000,
+ "endTimeMillis": 1798041000000,
+ "startTime": "2026-12-23 16:50:00:000",
+ "endTime": "2026-12-23 16:51:00:000"
+}

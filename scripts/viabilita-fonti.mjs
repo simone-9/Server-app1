@@ -3,10 +3,12 @@
 //  - Waze for Cities (segnalazioni degli utenti, ricezione): segreto WAZE_FEED_URL (indirizzo del feed assegnato al Comune), attivo se c'e' «wazeIn».
 //    ATTENZIONE: il formato del feed Waze qui sotto (alerts[].uuid/type/subtype/street/location{x,y}/pubMillis) e' quello consueto dei feed Waze for Cities,
 //    ma non e' stato provato su un feed reale: alla prima attivazione va controllato (prove/viabilita.test.mjs usa un esempio inventato).
+//    Lo stesso feed alimenta anche la sovrapposizione sulla mappa (ingorghi «jams» e segnalazioni «alerts»), attiva se c'e' «wazeMappa»:
+//    vedi trafficoWaze(). Si scrive UN solo documento (config/waze_traffico), sostituito a ogni lettura: nessuno storico, nessun dato personale.
 // Le segnalazioni non diventano mai punti della mappa da sole: le conferma la sala. Le proposte non confermate scadono dopo «scadenzaOre».
 // Le confermate che la fonte non mostra piu' (da oltre 30 minuti) ricevono nonPiuInFonte=<data>: l'app avvisa la sala, che decide se chiuderle.
 // Gira su GitHub Actions (.github/workflows/viabilita.yml). Senza segreto FIREBASE_SERVICE_ACCOUNT, o a modulo spento, non fa nulla.
-import { chiaveServizio, leggiCollezione, aggiornaCampi } from './push.mjs';
+import { chiaveServizio, leggiCollezione, aggiornaCampi, scriviDocumento } from './push.mjs';
 
 const TT_TIPO = { 8: 'chiusa', 7: 'critico', 11: 'acqua', 1: 'pericolo', 14: 'pericolo', 3: 'pericolo', 10: 'pericolo', 2: 'pericolo', 5: 'pericolo' };   // iconCategory TomTom -> tipo (code, lavori e pioggia si ignorano)
 const TT_NOME = { 8: 'Strada chiusa', 7: 'Corsia chiusa', 11: 'Allagamento', 1: 'Incidente', 14: 'Veicolo in avaria', 3: 'Condizioni pericolose', 10: 'Vento forte', 2: 'Nebbia', 5: 'Ghiaccio' };
@@ -39,6 +41,27 @@ export function daWaze(j, conf) {
   return out;
 }
 
+// ---- Waze for Cities: feed JSON -> istantanea per la mappa (ingorghi e segnalazioni, solo visualizzazione) ----
+// Campi del feed: jams[] {uuid, level 0-5 (5 = bloccato), speedKMH, delay (secondi, -1 = bloccato), length (m), street, pubMillis, line[{x:lon,y:lat}]},
+// alerts[] {uuid, type, subtype, street, location{x,y}, pubMillis, reportDescription, nThumbsUp}. Si tengono solo gli elementi entro il raggio del modulo.
+const arr = (v, n) => { if (v.length <= n) return v; const o = []; for (let i = 0; i < n; i++) o.push(v[Math.round(i * (v.length - 1) / (n - 1))]); return o; };
+export function trafficoWaze(j, conf, opz = {}) {
+  const maxJam = opz.maxJam || 400, maxAvv = opz.maxAvvisi || 400, maxByte = opz.maxByte || 700000, jams = [], avvisi = [];
+  for (const q of (j && j.jams) || []) {
+    const liv = Number(q.level), linea = Array.isArray(q.line) ? q.line.filter(c => c && Number.isFinite(c.x) && Number.isFinite(c.y)) : [];
+    if (!(liv >= 1) || linea.length < 2 || !linea.some(c => km(conf.lat, conf.lon, c.y, c.x) <= conf.raggioKm)) continue;
+    jams.push({ i: String(q.uuid || '').slice(0, 24), l: Math.min(5, Math.round(liv)), v: Math.round(Number(q.speedKMH)) || 0, r: Number.isFinite(Number(q.delay)) ? Math.round(Number(q.delay)) : 0, m: Math.round(Number(q.length)) || 0, s: breve(q.street, 60), p: Number(q.pubMillis) || 0, n: arr(linea, 40).map(c => [+c.y.toFixed(5), +c.x.toFixed(5)]) });
+  }
+  for (const a of (j && j.alerts) || []) {
+    const loc = a.location || {}, t = String(a.type || ''); if (t === 'JAM' || !Number.isFinite(loc.y) || !Number.isFinite(loc.x) || km(conf.lat, conf.lon, loc.y, loc.x) > conf.raggioKm) continue;
+    avvisi.push({ i: String(a.uuid || '').slice(0, 24), t: t.slice(0, 24), u: String(a.subtype || '').slice(0, 40), s: breve(a.street, 60), d: breve(a.reportDescription, 120), la: +loc.y.toFixed(5), lo: +loc.x.toFixed(5), p: Number(a.pubMillis) || 0, g: Number(a.nThumbsUp) || 0 });
+  }
+  jams.sort((a, b) => b.l - a.l || b.m - a.m); avvisi.sort((a, b) => b.p - a.p);
+  let J = jams.slice(0, maxJam), A = avvisi.slice(0, maxAvv), testo = JSON.stringify({ j: J, a: A });
+  while (testo.length > maxByte && J.length > 20) { J = J.slice(0, Math.floor(J.length * 0.8)); testo = JSON.stringify({ j: J, a: A }); }
+  return { jam: J.length, avvisi: A.length, scartati: jams.length - J.length + avvisi.length - A.length, dati: testo };
+}
+
 // Funzione pura: dato cio' che c'e' gia' e cio' che le fonti vedono adesso, decide le scritture. Mai si toccano stato e decisioni della sala.
 export function unisci(esistenti, viste, fontiLette, ora, scadenzaOre) {
   const per = new Map(esistenti.map(e => [e.id, e.campi || {}])), adesso = new Date(ora).toISOString(), scrivi = [], idVisti = new Set(viste.map(v => v.id));
@@ -63,7 +86,7 @@ export async function main(opz = {}) {
   if (!mod || !(mod.campi.attivi && mod.campi.attivi.viabilita === true)) { console.log('Modulo Viabilita\' non attivo: niente da fare.'); return { spento: true }; }
   const cfg = (((await leggiCollezione('moduli_dati/viabilita/config', o)) || []).find(x => x.id === 'impostazioni') || {}).campi || {};
   const conf = { lat: Number(cfg.lat) || 45.515, lon: Number(cfg.lon) || 11.865, raggioKm: Math.min(30, Math.max(1, Number(cfg.raggioKm) || 8)), scadenzaOre: Math.min(72, Math.max(1, Number(cfg.scadenzaOre) || 6)) };
-  const viste = [], lette = new Set(); let errori = 0;
+  const viste = [], lette = new Set(); let errori = 0, mappaFatta = false;
   if (cfg.tomtom === true) {
     if (!env.TOMTOM_API_KEY) console.log('::warning::TomTom attivo nelle impostazioni ma manca il segreto TOMTOM_API_KEY');
     else try {
@@ -73,12 +96,20 @@ export async function main(opz = {}) {
       viste.push(...daTomtom(await r.json(), conf)); lette.add('tomtom');
     } catch (e) { errori++; console.log('::error::TomTom non letto: ' + String(e.message).replace(/key=[^&\s]+/g, 'key=***')); }
   }
-  if (cfg.wazeIn === true) {
-    if (!env.WAZE_FEED_URL) console.log('::warning::Waze (ricezione) attivo nelle impostazioni ma manca il segreto WAZE_FEED_URL');
-    else try { const r = await f(env.WAZE_FEED_URL); if (!r.ok) throw new Error('Waze ' + r.status); viste.push(...daWaze(await r.json(), conf)); lette.add('waze'); }
+  if (cfg.wazeIn === true || cfg.wazeMappa === true) {
+    if (!env.WAZE_FEED_URL) console.log('::warning::Waze attivo nelle impostazioni ma manca il segreto WAZE_FEED_URL');
+    else try {
+      const r = await f(env.WAZE_FEED_URL); if (!r.ok) throw new Error('Waze ' + r.status); const jw = await r.json();
+      if (cfg.wazeIn === true) { viste.push(...daWaze(jw, conf)); lette.add('waze'); }
+      if (cfg.wazeMappa === true) {   // sovrapposizione sulla mappa: un solo documento sostituito a ogni lettura (se la lettura fallisce resta il precedente, che l'app mostra come «non aggiornato»)
+        const t = trafficoWaze(jw, conf);
+        await scriviDocumento('moduli_dati/viabilita/config', 'waze_traffico', { aggiornato: new Date(ora).toISOString(), feed: Number(jw.endTimeMillis) ? new Date(Number(jw.endTimeMillis)).toISOString() : '', nJam: t.jam, nAvvisi: t.avvisi, dati: t.dati }, o);
+        console.log(`Waze sulla mappa: ${t.jam} ingorghi e ${t.avvisi} segnalazioni${t.scartati ? ` (${t.scartati} oltre il limite)` : ''}.`); mappaFatta = true;
+      }
+    }
     catch (e) { errori++; console.log('::error::Waze non letto: ' + String(e.message).slice(0, 120)); }
   }
-  if (!lette.size) { console.log('Nessuna fonte letta.'); if (errori) process.exitCode = 1; return { errori }; }
+  if (!lette.size) { if (!mappaFatta) console.log('Nessuna fonte letta.'); if (errori) process.exitCode = 1; return { errori, mappa: mappaFatta }; }   // con la sola mappa Waze non ci sono segnalazioni da unire
   const esistenti = (await leggiCollezione('moduli_dati/viabilita/segnalazioni', o)) || [];
   const scrivi = unisci(esistenti, viste, lette, ora, conf.scadenzaOre);
   for (const s of scrivi) await aggiornaCampi('moduli_dati/viabilita/segnalazioni', s.id, s.campi, o);
