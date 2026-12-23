@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-const { daTomtom, daWaze, unisci, riquadro, main } = await import('../scripts/viabilita-fonti.mjs');
+const { daTomtom, daWaze, trafficoWaze, unisci, riquadro, main } = await import('../scripts/viabilita-fonti.mjs');
 const { costruisciFeed, coppie, fusoIso, main: mainFeed } = await import('../scripts/viabilita-waze-feed.mjs');
 const conf = { lat: 45.515, lon: 11.865, raggioKm: 8, scadenzaOre: 6 }, ora = Date.parse('2026-11-14T12:00:00Z'), m = (min) => new Date(ora - min * 60000).toISOString();
 // riquadro: minLon,minLat,maxLon,maxLat e area sotto il limite di TomTom
@@ -69,4 +69,19 @@ const rotta = rete(true, { tomtom: true }); const f2 = async (u, i) => u.startsW
 // feed completo
 const dir = mkdtempSync(tmpdir() + '/feed-'); r = rete(true, { wazeOut: true }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/cifs.json' }), fetch: r.fetchF, ora }); assert.equal(out.chiusure, 1); assert.equal(JSON.parse(readFileSync(dir + '/cifs.json', 'utf8')).incidents[0].id, 'ok1');
 r = rete(true, { wazeOut: false }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/x.json' }), fetch: r.fetchF, ora }); assert.ok(out.spento, 'invio a Waze spento: nessun feed');
+
+// ---- Waze sulla mappa (ingorghi e segnalazioni): feed finto nel formato dei feed Waze for Cities (prove/waze-feed-finto.json)
+{
+  const fw = JSON.parse(readFileSync(new URL('./waze-feed-finto.json', import.meta.url), 'utf8')), t = trafficoWaze(fw, conf), d = JSON.parse(t.dati);
+  assert.equal(t.jam, 2, 'fuori raggio e livello 0 esclusi'); assert.deepEqual(d.j.map(x => x.i), ['j-0002', 'j-0001'], 'ordinati per gravita');
+  assert.equal(d.j[0].l, 5); assert.equal(d.j[0].r, -1); assert.deepEqual(d.j[1].n[0], [45.512, 11.866], 'lat, lon'); assert.equal(d.j[1].v, 14); assert.equal(d.j[1].m, 420);
+  assert.equal(t.avvisi, 3, 'JAM e fuori raggio esclusi'); assert.deepEqual(d.a.map(x => x.i).sort(), ['a-0001', 'a-0002', 'a-0005']); assert.equal(d.a.find(x => x.i === 'a-0002').d, 'Oggetto sulla carreggiata');
+  const lungo = { jams: [{ level: 2, uuid: 'x', line: Array.from({ length: 200 }, (_, i) => ({ x: 11.86 + i * 1e-5, y: 45.51 })) }] }; assert.equal(trafficoWaze(lungo, conf).dati.length < 1500, true); assert.equal(JSON.parse(trafficoWaze(lungo, conf).dati).j[0].n.length, 40, 'linea sfoltita a 40 punti');
+  assert.deepEqual(trafficoWaze({}, conf), { jam: 0, avvisi: 0, scartati: 0, dati: '{"j":[],"a":[]}' }, 'feed vuoto');
+  // dal flusso completo: con la sola opzione «wazeMappa» si scrive un solo documento e nessuna segnalazione
+  const wzSalvato = Object.assign({}, wz); Object.assign(wz, fw);
+  r = rete(true, { wazeMappa: true, lat: 45.515, lon: 11.865, raggioKm: 8 }); out = await main({ env, fetch: r.fetchF, ora }); Object.keys(wz).forEach(k => delete wz[k]); Object.assign(wz, wzSalvato);
+  assert.equal(r.log.patch.length, 1); assert.match(r.log.patch[0].url, /config\/waze_traffico/); const f = r.log.patch[0].body.fields; assert.equal(f.nJam.integerValue, '2'); assert.equal(f.nAvvisi.integerValue, '3'); assert.equal(JSON.parse(f.dati.stringValue).j.length, 2);
+  r = rete(true, { wazeMappa: false, wazeIn: false, tomtom: false }); out = await main({ env, fetch: r.fetchF, ora }); assert.equal(r.log.patch.length, 0, 'spento: nessuna scrittura'); assert.equal(r.log.get.length, 0, 'spento: il feed non si legge');
+}
 console.log('VIABILITA OK');
