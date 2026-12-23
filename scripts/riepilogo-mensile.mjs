@@ -12,6 +12,12 @@ const compatta = t => String(t || '').replace(/\s+/g, ' ').trim();
 const oggiIso = (ora = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date(ora));
 const giorniA = (oggi, iso) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(oggi + 'T00:00:00Z')) / 86400000);
 const dataIt = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+// Mese precedente a quello di invio (mese solare intero): { da, a, nome }. Le statistiche (ore, km, formazione) valgono solo per questo periodo.
+export function mesePrecedente(oggi) {
+  const [y, m] = oggi.split('-').map(Number), d0 = new Date(Date.UTC(y, m - 2, 1)), d1 = new Date(Date.UTC(y, m - 1, 0));
+  return { da: d0.toISOString().slice(0, 10), a: d1.toISOString().slice(0, 10), nome: MESI[d0.getUTCMonth()] + ' ' + d0.getUTCFullYear() };
+}
+const ultimi12 = oggi => ({ da: new Date(Date.parse(oggi + 'T00:00:00Z') - 365 * 86400000).toISOString().slice(0, 10), a: oggi });
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
 // Tiene TUTTE le scadenze gia' scadute e non rinnovate (senza limite di tempo) e quelle in arrivo nel mese, in ordine di data. Funzione pura.
@@ -27,9 +33,9 @@ export function tipoOra(o) {
   return 'altro';
 }
 const ETICHETTA = { emerg: 'emergenza', manif: 'manifestazione', prev: 'prevenzione', altro: 'sede/altro' };
-// Per ogni volontario attivo: ore degli ultimi 12 mesi per tipo e ultima attivita' di ogni tipo con la data. Funzione pura.
-export function riepilogoOre(volontari, ore, oggi) {
-  const da = new Date(Date.parse(oggi + 'T00:00:00Z') - 365 * 86400000).toISOString().slice(0, 10);
+// Per ogni volontario attivo: ore del periodo dato (di norma il mese precedente) per tipo e ultima attivita' di ogni tipo con la data. Funzione pura.
+export function riepilogoOre(volontari, ore, oggi, per_ = ultimi12(oggi)) {
+  const da = per_.da, fine = per_.a;
   const righe = [];
   for (const v of volontari) {
     const c = v.campi || {}; if (String(c.stato || '').trim() !== 'Attivo' || !c.nome) continue;
@@ -37,12 +43,12 @@ export function riepilogoOre(volontari, ore, oggi) {
     const per = { emerg: 0, manif: 0, prev: 0, altro: 0 }, ultima = {};
     for (const x of mie) {
       const t = tipoOra(x), d = String(x.data).slice(0, 10);
-      if (d >= da) per[t] += Number(x.ore) || 0;
+      if (d >= da && d <= fine) per[t] += Number(x.ore) || 0;
       if (!ultima[t] || d > ultima[t].data) ultima[t] = { data: d, rif: compatta(String(x.rif || x.descrizione || '').replace(/^Manifestazione:\s*/i, '')) };
     }
     const tot = per.emerg + per.manif + per.prev + per.altro;
     const ult = ['emerg', 'manif', 'prev'].filter(t => ultima[t]).map(t => `${ETICHETTA[t]} ${dataIt(ultima[t].data)}${ultima[t].rif ? ' (' + ultima[t].rif.slice(0, 40) + ')' : ''}`);
-    const dettaglio = mie.filter(x => String(x.data).slice(0, 10) >= da).map(x => ({ data: String(x.data).slice(0, 10), tipo: ETICHETTA[tipoOra(x)], rif: compatta(String(x.rif || x.descrizione || '').replace(/^Manifestazione:\s*/i, '')), ore: Number(x.ore) || 0 })).sort((a, b) => b.data.localeCompare(a.data));
+    const dettaglio = mie.filter(x => String(x.data).slice(0, 10) >= da && String(x.data).slice(0, 10) <= fine).map(x => ({ data: String(x.data).slice(0, 10), tipo: ETICHETTA[tipoOra(x)], rif: compatta(String(x.rif || x.descrizione || '').replace(/^Manifestazione:\s*/i, '')), ore: Number(x.ore) || 0 })).sort((a, b) => b.data.localeCompare(a.data));
     righe.push({ nome: compatta(c.nome), per, tot, ult, ultima, dettaglio });
   }
   return righe.sort((a, b) => b.tot - a.tot || a.nome.localeCompare(b.nome));
@@ -71,14 +77,14 @@ export function ispezioniControlli(materiali, modelli, oggi) {
   return out.filter(x => x.giorni === null || x.giorni <= GIORNI_AVANTI).sort((a, b) => (a.giorni === null ? -1e9 : a.giorni) - (b.giorni === null ? -1e9 : b.giorni));
 }
 
-// Libro km degli ultimi 12 mesi: una riga per uscita, come il foglio «Libro Km» degli altri programmi. Funzione pura.
-export function libroKm(veicoli, oggi) {
-  const da = new Date(Date.parse(oggi + 'T00:00:00Z') - 365 * 86400000).toISOString().slice(0, 10), righe = [];
+// Libro km del periodo dato (di norma il mese precedente): una riga per uscita, come il foglio «Libro Km» degli altri programmi. Funzione pura.
+export function libroKm(veicoli, oggi, per_ = ultimi12(oggi)) {
+  const da = per_.da, righe = [];
   for (const v of veicoli) {
     const c = v.campi || {}, nome = compatta(`${c.modello || ''}${c.tipologia ? ' [' + c.tipologia + ']' : ''}${c.targa ? ' (' + c.targa + ')' : ''}`) || compatta(c.targa) || v.id;
     for (const x of Array.isArray(c.viaggi) ? c.viaggi : []) {
       const t = Date.parse(x.ora || ''); if (!(t > 0)) continue;
-      const d = oggiIso(t); if (d < da || d > oggi) continue;
+      const d = oggiIso(t); if (d < da || d > per_.a) continue;
       const kp = x.kmPartenza != null && x.kmPartenza !== '' ? Number(x.kmPartenza) : null, kf = x.kmRientro != null && x.kmRientro !== '' ? Number(x.kmRientro) : null;
       const dist = kp != null && kf != null && !isNaN(kp) && !isNaN(kf) ? Math.max(0, kf - kp) : (x.km != null && x.km !== '' && !isNaN(Number(x.km)) ? Number(x.km) : null);
       righe.push({ t, data: d, veicolo: nome, autista: compatta(x.autista), motivo: compatta(x.titolo || x.destinazione || x.tipologia), kp, kf, dist });
@@ -87,11 +93,11 @@ export function libroKm(veicoli, oggi) {
   return righe.sort((a, b) => b.t - a.t);
 }
 
-// Formazione degli ultimi 12 mesi per ogni volontario attivo: corsi frequentati (lezioni), ore di teoria e di pratica, certificati. Funzione pura.
+// Formazione del periodo dato (di norma il mese precedente) per ogni volontario attivo: corsi frequentati (lezioni), ore di teoria e di pratica, certificati. Funzione pura.
 // Ore come nell'app (fmOreDi): presenti con le ore effettive (o quelle del corso); pratica = ore di pratica della persona o del corso, mai piu' delle ore.
-export function riepilogoFormazione(volontari, formazione, oggi) {
-  const da = new Date(Date.parse(oggi + 'T00:00:00Z') - 365 * 86400000).toISOString().slice(0, 10);
-  const corsi = formazione.map(f => f.campi || {}).filter(c => c.stato !== 'programmata' && /^\d{4}-\d{2}-\d{2}/.test(c.data || '') && String(c.data).slice(0, 10) >= da && String(c.data).slice(0, 10) <= oggi);
+export function riepilogoFormazione(volontari, formazione, oggi, per_ = ultimi12(oggi)) {
+  const da = per_.da;
+  const corsi = formazione.map(f => f.campi || {}).filter(c => c.stato !== 'programmata' && /^\d{4}-\d{2}-\d{2}/.test(c.data || '') && String(c.data).slice(0, 10) >= da && String(c.data).slice(0, 10) <= per_.a);
   const righe = [];
   for (const v of volontari) {
     const c = v.campi || {}; if (String(c.stato || '').trim() !== 'Attivo' || !c.nome) continue;
@@ -118,8 +124,8 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
   const rr = nelMese(scadenzeRegole(dati.regole || []), oggi);
   const corsi = (dati.formazione || []).filter(f => { const c = f.campi || {}; return c.stato === 'programmata' && c.titolo && /^\d{4}-\d{2}-\d{2}$/.test(c.data || '') && giorniA(oggi, c.data) >= 0 && giorniA(oggi, c.data) <= GIORNI_AVANTI; })
     .sort((x, y) => x.campi.data.localeCompare(y.campi.data));
-  const ore = riepilogoOre(dati.volontari || [], dati.ore || [], oggi);
-  const km = libroKm(dati.veicoli || [], oggi), form = riepilogoFormazione(dati.volontari || [], dati.formazione || [], oggi);
+  const mp = mesePrecedente(oggi), ore = riepilogoOre(dati.volontari || [], dati.ore || [], oggi, mp);
+  const km = libroKm(dati.veicoli || [], oggi, mp), form = riepilogoFormazione(dati.volontari || [], dati.formazione || [], oggi, mp);
   const isp = ispezioniControlli(dati.materiali || [], dati.controlli || [], oggi);
   const daConf = (dati.utenti || []).filter(u => (u.campi || {}).emailStato === 'no');
   const sc = mm.filter(x => x.giorni < 0).length + vv.filter(x => x.giorni < 0).length + rr.filter(x => x.giorni < 0).length + isp.filter(x => x.giorni === null || x.giorni < 0).length;
@@ -134,7 +140,7 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
   const fogli = [
     { nome: 'Riepilogo', dataIt: dataIt(oggi), urgente: (sc + daConf.length) > 0, avviso: (sc + daConf.length) > 0 ? `DA FARE: ${sc} voce/i scaduta/e o mai eseguita/e - ${daConf.length} email da confermare` : 'Tutto in regola: nessuna scadenza urgente.', colonne: [{ h: 'Voce', w: 44 }, { h: 'Numero', w: 10 }], righe: [
       ['Scadenze materiali e mezzi', mm.length, 'Materiali e mezzi', true], ['Scadenze volontari', vv.length, 'Scadenze volontari', true], ['Regole di scadenza ricorrenti', rr.length, 'Regole ricorrenti', true], ['Ispezioni e controlli periodici da fare', isp.length, 'Ispezioni e controlli', true], ['Già scadute o mai eseguite (totale)', sc, 'Scadute da rinnovare', true],
-      [`Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni`, corsi.length, 'Corsi in programma'], ['Volontari attivi', ore.length, 'Ore volontari'], ['Uscite nel libro km (12 mesi)', km.length, 'Libro Km'], ['Km percorsi (12 mesi)', km.reduce((t, x) => t + (x.dist || 0), 0)], ['Utenti con email da confermare', daConf.length, 'Email da confermare', true]] },
+      [`Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni`, corsi.length, 'Corsi in programma'], ['Volontari attivi', ore.length, 'Ore volontari'], [`Uscite nel libro km (${mp.nome})`, km.length, 'Libro Km'], [`Km percorsi (${mp.nome})`, km.reduce((t, x) => t + (x.dist || 0), 0)], ['Utenti con email da confermare', daConf.length, 'Email da confermare', true]] },
     { nome: 'Scadute da rinnovare', colonne: [{ h: 'Tipo', w: 22 }, { h: 'Chi / cosa', w: 36 }, { h: 'Voce', w: 32 }, { h: 'Data scadenza', w: 14 }, { h: 'Giorni di ritardo', w: 14 }], righe: arretrato, rosso: true },
     { nome: 'Materiali e mezzi', colonne: [{ h: 'Tipo', w: 12 }].concat(colScad), righe: mm.map(x => [x.origine, compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
     { nome: 'Scadenze volontari', colonne: colScad, righe: vv.map(x => [compatta(x.nome), compatta(x.cosa), dataIt(x.data), x.giorni, stato(x)]) },
@@ -142,7 +148,7 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
     { nome: 'Ispezioni e controlli', colonne: [{ h: 'Tipo', w: 20 }, { h: 'Articolo / controllo', w: 36 }, { h: 'Periodicità', w: 28 }, { h: 'Ultima volta', w: 13 }, { h: 'Prossima', w: 13 }, { h: 'Giorni', w: 9 }, { h: 'Stato', w: 16 }],
       righe: isp.map(x => [x.tipo, x.nome, x.cosa, dataIt(x.ultima), dataIt(x.data), x.giorni, x.giorni === null ? 'MAI ESEGUITA' : stato(x)]) },
     { nome: 'Corsi in programma', colonne: [{ h: 'Data', w: 12 }, { h: 'Ora', w: 8 }, { h: 'Corso', w: 40 }, { h: 'Luogo', w: 28 }], righe: corsi.map(f => [dataIt(f.campi.data), f.campi.ora || '', compatta(f.campi.titolo), compatta(f.campi.luogo)]) },
-    { nome: 'Ore volontari', colonne: [{ h: 'Volontario', w: 28 }, { h: 'Ore totali 12 mesi', w: 16 }, { h: 'Emergenza', w: 12 }, { h: 'Manifestazione', w: 15 }, { h: 'Prevenzione', w: 13 }, { h: 'Sede/altro', w: 12 },
+    { nome: 'Ore volontari', colonne: [{ h: 'Volontario', w: 28 }, { h: 'Ore totali ' + mp.nome, w: 20 }, { h: 'Emergenza', w: 12 }, { h: 'Manifestazione', w: 15 }, { h: 'Prevenzione', w: 13 }, { h: 'Sede/altro', w: 12 },
       { h: 'Ultima emergenza', w: 16 }, { h: 'Attività emergenza', w: 30 }, { h: 'Ultima manifestazione', w: 20 }, { h: 'Attività manifestazione', w: 30 }, { h: 'Ultima prevenzione', w: 18 }, { h: 'Attività prevenzione', w: 30 }],
       righe: ore.map(r => { const u = t => r.ultima[t] || {}; return [r.nome, r.tot, r.per.emerg, r.per.manif, r.per.prev, r.per.altro, dataIt(u('emerg').data), u('emerg').rif || '', dataIt(u('manif').data), u('manif').rif || '', dataIt(u('prev').data), u('prev').rif || '']; }) },
     { nome: 'Dettaglio ore', colonne: [{ h: 'Volontario', w: 28 }, { h: 'Data', w: 12 }, { h: 'Tipo', w: 16 }, { h: 'Attività', w: 42 }, { h: 'Ore', w: 8 }], righe: ore.flatMap(r => r.dettaglio.map(d => [r.nome, dataIt(d.data), d.tipo, d.rif, d.ore])) },
@@ -152,9 +158,9 @@ export function costruisciRiepilogo(dati, oggi = oggiIso()) {
       righe: form.map(x => [x.nome, x.cert, x.lez, x.teo, x.pra, x.tot]) },
     { nome: 'Email da confermare', colonne: [{ h: 'Utente', w: 36 }], righe: daConf.map(u => [String(u.id)]) },
   ];
-  const testo = `Riepilogo di ${mese} - Protezione Civile Curtarolo\n\nTutti i dettagli sono nel file Excel allegato (un foglio per argomento).\n\n`
+  const testo = `Riepilogo di ${mese} - Protezione Civile Curtarolo\n\nTutti i dettagli sono nel file Excel allegato (un foglio per argomento). Le statistiche (ore, km, formazione) sono quelle di ${mp.nome}; le scadenze e le ispezioni sono aggiornate a oggi.\n\n`
     + `- Scadenze di materiali e mezzi: ${mm.length}\n- Ispezioni e controlli periodici da fare: ${isp.length}\n- Scadenze dei volontari: ${vv.length}\n- Regole di scadenza ricorrenti: ${rr.length}\n- Già scadute: ${sc}\n`
-    + `- Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni: ${corsi.length}\n- Volontari attivi con le ore degli ultimi 12 mesi: ${ore.length}\n- Uscite nel libro km (12 mesi): ${km.length}\n- Utenti con email da confermare: ${daConf.length}\n\nMessaggio automatico del server di Gestione Emergenze.`;
+    + `- Corsi in programma nei prossimi ${GIORNI_AVANTI} giorni: ${corsi.length}\n- Volontari attivi con le ore di ${mp.nome}: ${ore.length}\n- Uscite nel libro km (${mp.nome}): ${km.length}\n- Utenti con email da confermare: ${daConf.length}\n\nMessaggio automatico del server di Gestione Emergenze.`;
   return { fogli, ore, oggetto: `Riepilogo mensile ${mese}`, testo };
 }
 
