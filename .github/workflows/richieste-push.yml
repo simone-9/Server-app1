@@ -26,3 +26,17 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+      # Qui e non solo nel proprio workflow: la pianificazione di GitHub parte con ore di ritardo, questo giro invece ogni 10 minuti.
+      - name: Notifica le segnalazioni di viabilita' da verificare
+        if: ${{ !cancelled() }}
+        run: node scripts/viabilita-push.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+      # Qui e non solo nel proprio workflow: la pianificazione di GitHub parte con ore di ritardo, questo giro invece ogni 10 minuti.
+      - name: Notifica i guasti segnalati su materiali e mezzi
+        if: ${{ !cancelled() }}
+        run: node scripts/scadenze-push.mjs guasti
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}

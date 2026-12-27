@@ -6,6 +6,9 @@ import { readFileSync } from 'node:fs';
 
 // Più gruppi sullo stesso Firebase: se è impostata GRUPPO_ID i dati stanno sotto «gruppi/<codice>/». Senza, percorsi storici (app 1).
 export const PREFISSO = (process.env.GRUPPO_ID || '').trim() ? 'gruppi/' + process.env.GRUPPO_ID.trim().toLowerCase() + '/' : '';
+// Quanto Google tiene in attesa la notifica per un computer o iPhone non collegato (PC spento o in standby, browser chiuso): 12 ore.
+// Con 1 ora gli avvisi mandati mentre il PC non era collegato andavano persi.
+const TTL_WEB = '43200';
 const b64u = b => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 
 export function chiaveServizio(env = process.env) {
@@ -97,7 +100,7 @@ export async function inviaPush(msg, opzioni = {}) {
   for (const d of dispositivi) {
     const r = await f(`https://fcm.googleapis.com/v1/projects/${k.project_id}/messages:send`, {
       method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
-      body: JSON.stringify({ message: { token: d.token, data: Object.assign({ titolo: String(msg.titolo), testo: String(msg.testo), tag: String(msg.tag || 'idro'), icona: String(msg.icona || ''), url: String(msg.url || './') }, comeAllarme(msg, d) ? { tipo: 'allarme', avvisoId: String(msg.avvisoId || '') } : {}), webpush: { headers: { Urgency: 'high', TTL: '3600' } }, android: { priority: 'HIGH', ttl: comeAllarme(msg, d) ? '600s' : '3600s' } } })
+      body: JSON.stringify({ message: { token: d.token, data: Object.assign({ titolo: String(msg.titolo), testo: String(msg.testo), tag: String(msg.tag || 'idro'), icona: String(msg.icona || ''), url: String(msg.url || './') }, comeAllarme(msg, d) ? { tipo: 'allarme', avvisoId: String(msg.avvisoId || '') } : {}), webpush: { headers: { Urgency: 'high', TTL: TTL_WEB } }, android: { priority: 'HIGH', ttl: comeAllarme(msg, d) ? '600s' : '3600s' } } })
     });
     if (r.ok) { inviati++; continue; }
     const t = await r.text().catch(() => '');
