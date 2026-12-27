@@ -1,8 +1,7 @@
 name: Magazzino e mezzi - guasti (notifiche push)
 
 on:
-  schedule:
-    - cron: '2-59/10 * * * *'   # ogni 10 minuti (GitHub puo' ritardare un po' le esecuzioni programmate)
+  # Il giro regolare e' dentro richieste-push.yml; questo si avvia solo a mano (due giri insieme darebbero notifiche doppie).
   workflow_dispatch:
 
 permissions:
