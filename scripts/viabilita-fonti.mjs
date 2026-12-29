@@ -8,7 +8,7 @@
 // Le segnalazioni non diventano mai punti della mappa da sole: le conferma la sala. Le proposte non confermate scadono dopo «scadenzaOre».
 // Le confermate che la fonte non mostra piu' (da oltre 30 minuti) ricevono nonPiuInFonte=<data>: l'app avvisa la sala, che decide se chiuderle.
 // Gira su GitHub Actions (.github/workflows/viabilita.yml). Senza segreto FIREBASE_SERVICE_ACCOUNT, o a modulo spento, non fa nulla.
-import { chiaveServizio, leggiCollezione, aggiornaCampi, scriviDocumento } from './push.mjs';
+import { chiaveServizio, leggiCollezione, aggiornaCampi, scriviDocumento, leggiDocumenti } from './push.mjs';
 
 const TT_TIPO = { 8: 'chiusa', 7: 'critico', 11: 'acqua', 1: 'pericolo', 14: 'pericolo', 3: 'pericolo', 10: 'pericolo', 2: 'pericolo', 5: 'pericolo' };   // iconCategory TomTom -> tipo (code, lavori e pioggia si ignorano)
 const TT_NOME = { 8: 'Strada chiusa', 7: 'Corsia chiusa', 11: 'Allagamento', 1: 'Incidente', 14: 'Veicolo in avaria', 3: 'Condizioni pericolose', 10: 'Vento forte', 2: 'Nebbia', 5: 'Ghiaccio' };
@@ -82,7 +82,7 @@ export async function main(opz = {}) {
   const env = opz.env || process.env, f = opz.fetch || fetch;
   if (!chiaveServizio(env)) { console.log('::warning::Viabilita\' NON attiva: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now(), o = Object.assign({}, opz, { env, fetch: f });
-  const mod = ((await leggiCollezione('impostazioni', o)) || []).find(x => x.id === 'moduli');
+  const mod = ((await leggiDocumenti('impostazioni', ['moduli'], o)) || []).find(x => x.id === 'moduli');
   if (!mod || !(mod.campi.attivi && mod.campi.attivi.viabilita === true)) { console.log('Modulo Viabilita\' non attivo: niente da fare.'); return { spento: true }; }
   const cfg = (((await leggiCollezione('moduli_dati/viabilita/config', o)) || []).find(x => x.id === 'impostazioni') || {}).campi || {};
   const conf = { lat: Number(cfg.lat) || 45.515, lon: Number(cfg.lon) || 11.865, raggioKm: Math.min(30, Math.max(1, Number(cfg.raggioKm) || 8)), scadenzaOre: Math.min(72, Math.max(1, Number(cfg.scadenzaOre) || 6)) };

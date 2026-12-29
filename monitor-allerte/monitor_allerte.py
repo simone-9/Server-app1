@@ -604,6 +604,18 @@ def pulisci_storico(archivio, giorni=GIORNI_STORICO):
         print("Pulizia storico non riuscita:", e)
 
 
+def pulisci_storico_una_volta_al_giorno(archivio):
+    """La pulizia rilegge tutte le allerte registrate: basta farla una volta al giorno, non a ogni controllo."""
+    oggi = datetime.now(TZ).date().isoformat()
+    try:
+        if (archivio.leggi("cfd_stato/monitor") or {}).get("ultimaPulizia") == oggi:
+            return
+        pulisci_storico(archivio)
+        archivio.scrivi("cfd_stato/monitor", {"ultimaPulizia": oggi})
+    except Exception as e:
+        print("Pulizia storico non riuscita:", e)
+
+
 # ------------------------------------------------------------------ riserva: bollettino nazionale della Protezione Civile
 # Se il sito della Regione non risponde per piu' controlli di fila, si legge il bollettino di criticita' nazionale del DPC
 # (repository pubblico su GitHub, CC BY 4.0). Copre solo idraulico, idrogeologico e temporali, esce dopo il bollettino regionale
@@ -861,7 +873,7 @@ def main():
         print("Allerte CFD disattivate nelle impostazioni del gruppo: niente da fare.")
         return 0
     esito = esegui(archivio)
-    pulisci_storico(archivio)
+    pulisci_storico_una_volta_al_giorno(archivio)
     return esito
 
 

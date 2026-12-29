@@ -1,3 +1,4 @@
+import { finto } from './finto-firestore.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 const { daNotificare, destinatari, messaggio, main } = await import('../scripts/viabilita-push.mjs');
@@ -34,9 +35,9 @@ const fetchF = async (url, init = {}) => {
   if (url.includes('/push_dispositivi')) return ok({ documents: ['admin@x.it', 'op@x.it'].map(e => fd('push_dispositivi/' + e, { token: 'tok-' + e, email: e })) });
   throw new Error('url non previsto ' + url);
 };
-let out = await main({ env, fetch: fetchF, ora }); assert.equal(out.segnalazioni, 1);
+let out = await main({ env, fetch: finto(fetchF), ora }); assert.equal(out.segnalazioni, 1);
 assert.equal(sent.length, 1, 'solo Admin (Operatore senza livello scrivi)'); assert.equal(sent[0].token, 'tok-admin@x.it'); assert.equal(sent[0].data.url, './?apri=mod_viabilita&sez=verifica'); assert.equal(sent[0].data.tag, 'viabilita-verifica');
 assert.equal(patch.length, 1); assert.match(patch[0], /segnalazioni\/p1\?updateMask\.fieldPaths=notificata/);
-attivo = false; sent.length = 0; out = await main({ env, fetch: fetchF, ora }); assert.ok(out.spento); assert.equal(sent.length, 0, 'modulo spento: niente');
-out = await main({ env: {}, fetch: fetchF, ora }); assert.ok(out.saltato);
+attivo = false; sent.length = 0; out = await main({ env, fetch: finto(fetchF), ora }); assert.ok(out.spento); assert.equal(sent.length, 0, 'modulo spento: niente');
+out = await main({ env: {}, fetch: finto(fetchF), ora }); assert.ok(out.saltato);
 console.log('viabilita-push: ok');

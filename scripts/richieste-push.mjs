@@ -7,7 +7,7 @@
 // Gira su GitHub Actions (.github/workflows/richieste-push.yml) ogni pochi minuti e subito quando l'app lo avvia; legge solo le richieste recenti
 // (interrogazioni su creataIl / assegnataIl / chiusura) e ricorda in «impostazioni/richieste_push» cio' che ha gia' notificato.
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
-import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, scriviDocumento } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, scriviDocumento, leggiDocumenti } from './push.mjs';
 
 const FINESTRA_MS = 3 * 3600 * 1000;         // urgenti e assegnazioni: si notifica solo se sono di meno di 3 ore fa
 const FINESTRA_RAPPORTO_MS = 24 * 3600 * 1000;
@@ -75,7 +75,7 @@ export async function main(opz = {}) {
   for (const [campo, ms] of [['creataIl', FINESTRA_MS], ['assegnataIl', FINESTRA_MS], ['chiusura', FINESTRA_RAPPORTO_MS], ['notizieChieste', FINESTRA_NOTIZIE_MS], ['problemaIl', FINESTRA_PROBLEMA_MS]]) {
     for (const r of (await interrogaDa('emergenze', campo, iso(ms), opz)) || []) per.set(r.id, r);
   }
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], stato = (impo.find(x => x.id === 'richieste_push') || {}).campi || null;
+  const impo = (await leggiDocumenti('impostazioni', ['richieste_push'], opz)) || [], stato = (impo.find(x => x.id === 'richieste_push') || {}).campi || null;
   const { eventi, stato: nuovo, primo } = daNotificare([...per.values()], stato, ora);
   let inviate = 0, errori = 0;
   if (eventi.length) {

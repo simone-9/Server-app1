@@ -8,7 +8,7 @@
 // Gira su GitHub Actions (.github/workflows/scadenze-push.yml una volta al giorno, guasti-push.yml ogni pochi minuti e subito quando l'app segnala un guasto).
 // Ricorda in «impostazioni/scadenze_push» cio' che ha gia' notificato; al primo avvio registra l'esistente senza notificare.
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
-import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, aggiornaCampi } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, aggiornaCampi, leggiDocumenti } from './push.mjs';
 
 const FINESTRA_GUASTO_MS = 6 * 3600 * 1000;   // un guasto segnalato da piu' di 6 ore non si annuncia piu'
 const MAX_CHIAVI = 3000;
@@ -151,7 +151,7 @@ export async function main(modo, opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Push NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now();
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], stato = (impo.find(x => x.id === 'scadenze_push') || {}).campi || null;
+  const impo = (await leggiDocumenti('impostazioni', ['scadenze_push'], opz)) || [], stato = (impo.find(x => x.id === 'scadenze_push') || {}).campi || null;
   let inviate = 0, errori = 0;
   if (modo === 'guasti') {
     const da = new Date(ora - FINESTRA_GUASTO_MS).toISOString();

@@ -21,6 +21,8 @@ jobs:
   calendario:
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    env:
+      EVENTI_CACHE: /tmp/eventi-calendario.pickle   # eventi letti una volta sola per giro
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
