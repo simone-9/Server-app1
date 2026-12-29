@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, mkdtempSync } from 
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inviaPush, chiaveServizio, leggiCollezione, scriviDocumento, leggiConfigGruppo } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, scriviDocumento, leggiConfigGruppo, leggiDocumenti } from './push.mjs';
 import { integraDaRest, integraPioggiaRest, idstazDi } from './arpav-rest.mjs';
 
 const SORGENTE = process.env.IDRO_SOURCE_URL || 'https://www.arpa.veneto.it/api/risorse/data-meteo/xml/Ultime48ore.xml';
@@ -463,7 +463,7 @@ const oraPrev = ms => { const o = oraLocale(ms), [hm, giorno] = o.split(' del ')
 async function calcolaPrevisione() {
   let lag = parseFloat(process.env.IDRO_LAG || ''), k = parseFloat(process.env.IDRO_K || '');
   if (!(lag > 0) && pushAttivo) {
-    try { const imp = await leggiCollezione('impostazioni'), c = imp && (imp.find(x => x.id === 'idrometria') || {}).campi; if (c) { lag = Number(c.lag); k = Number(c.k); } }
+    try { const imp = await leggiDocumenti('impostazioni', ['idrometria']), c = imp && (imp.find(x => x.id === 'idrometria') || {}).campi; if (c) { lag = Number(c.lag); k = Number(c.k); } }
     catch (e) { console.log('::warning::Impostazioni della stima non lette: ' + e.message); }
   }
   if (!(lag > 0)) { console.log('Previsione: tempo di viaggio non impostato nell\'app, nessuna previsione.'); return null; }

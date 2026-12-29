@@ -1,3 +1,4 @@
+import { finto } from './finto-firestore.mjs';
 import assert from 'node:assert/strict';
 const { compitiDaNotificare, daNotificare, daSollecitare, daSollecitarePartenza, hannoRisposto, SOLLECITO_DOPO_MS } = await import('../scripts/bacheca-push.mjs');
 const ora = Date.parse('2026-11-09T18:00:00Z'), m = (min) => new Date(ora - min * 60000).toISOString(), oggi = '2026-11-09';
@@ -31,7 +32,7 @@ const fetchF = async (url, init = {}) => {
   if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it', 'cre@x.it', 'd@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: Object.assign({ token: S('tok-' + e), email: S(e) }, e === 'd@x.it' ? { nativo: B(true) } : {}) })) });
   throw new Error('url non previsto ' + url);
 };
-let out = await main({ env, fetch: fetchF, ora, oggi });
+let out = await main({ env, fetch: finto(fetchF), ora, oggi });
 assert.equal(out.solleciti, 1); assert.deepEqual(sent.map(x => x.token).sort(), ['tok-b@x.it', 'tok-d@x.it'], 'solo chi non ha risposto, escluso il creatore');
 assert.match(sent[0].data.titolo, /NON HAI ANCORA RISPOSTO/); assert.equal(sent.find(x => x.token === 'tok-d@x.it').data.tipo, 'allarme', 'entro la prima ora suona la sveglia sull\'app Android');
 assert.ok(JSON.stringify(scritti).includes('c35'), 'sollecito ricordato');
@@ -58,7 +59,7 @@ const fetchP = async (url, init = {}) => {
   if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
   throw new Error('url non previsto ' + url);
 };
-out = await main({ env, fetch: fetchP, ora, oggi });
+out = await main({ env, fetch: finto(fetchP), ora, oggi });
 assert.equal(out.promemoria, 1); assert.deepEqual(sent.map(x => x.token), ['tok-a@x.it'], 'solo a chi non è partito');
 assert.match(sent[0].data.titolo, /PARTI VERSO LA SEDE/); assert.equal(sent[0].data.tipo, undefined, 'niente sveglia');
 assert.ok(JSON.stringify(scritti).includes('c35__a@x.it'), 'promemoria ricordato');
@@ -80,7 +81,7 @@ assert.deepEqual(rc.invia.map(c => c.id), ['k2'], 'solo il compito nuovo, aperto
     if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
     return ok({ documents: [] });
   };
-  const o2 = await main({ env, fetch: f2, ora, oggi });
+  const o2 = await main({ env, fetch: finto(f2), ora, oggi });
   assert.equal(o2.compitiInviati, 1); assert.deepEqual(inviati.map(x => x.token), ['tok-a@x.it']);
   assert.match(inviati[0].data.titolo, /Nuovo compito/);
 }

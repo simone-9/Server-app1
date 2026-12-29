@@ -5,9 +5,10 @@
 // Chi ha risposto «Ci sono» e dopo 10 minuti non ha ancora segnalato «Sono partito» / «Arrivo tra…» né è stato accreditato riceve un promemoria (una volta sola, solo lui).
 // Compiti assegnati nei verbali di riunione (raccolta «verbali_compiti»): chi li riceve (e solo lui) ha una notifica per ogni compito nuovo, una volta sola.
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
-import { inviaPush, chiaveServizio, leggiCollezione, scriviDocumento } from './push.mjs';
+import { inviaPush, chiaveServizio, scriviDocumento, leggiDocumenti, interrogaDa, interrogaUguale } from './push.mjs';
 
 const MAX_ETA_MS = 24 * 3600 * 1000;
+const FINESTRA_AVVISI_MS = 30 * 24 * 3600 * 1000;
 const MAX_ETA_SVEGLIA_MS = 30 * 60 * 1000;   // una chiamata di attivazione vecchia di più di mezz'ora non fa più suonare la sveglia (arriva come notifica normale)   // gli avvisi più vecchi di un giorno non si notificano (sicurezza dopo un fermo prolungato)
 const compatta = t => String(t || '').replace(/\s+/g, ' ').trim();
 const breve = (t, n) => { const x = compatta(t); return x.length > n ? x.slice(0, n - 1).trim() + '…' : x; };
@@ -76,8 +77,9 @@ export function daSollecitarePartenza(avvisi, risposte, stato, ora = Date.now(),
 export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Push NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
-  const avvisi = (await leggiCollezione('bacheca_avvisi', opz)) || [];
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], stato = (impo.find(x => x.id === 'bacheca_push') || {}).campi || null;
+  // Solo gli avvisi degli ultimi 30 giorni e solo il documento di stato: non si rilegge ogni volta tutto lo storico.
+  const avvisi = (await interrogaDa('bacheca_avvisi', 'creato', new Date((opz.ora || Date.now()) - FINESTRA_AVVISI_MS).toISOString(), opz)) || [];
+  const impo = (await leggiDocumenti('impostazioni', ['bacheca_push'], opz)) || [], stato = (impo.find(x => x.id === 'bacheca_push') || {}).campi || null;
   const { invia, notificati, primo } = daNotificare(avvisi, stato, opz.ora, opz.oggi);
   let inviate = 0, errori = 0;
   for (const a of invia) {
@@ -95,7 +97,7 @@ export async function main(opz = {}) {
   // compiti dei verbali: una notifica a chi li riceve
   let compitiInviati = 0, compitiNotificati = Array.isArray(stato && stato.compitiNotificati) ? stato.compitiNotificati : null;
   try {
-    const compiti = (await leggiCollezione('verbali_compiti', opz)) || [];
+    const compiti = (await interrogaDa('verbali_compiti', 'creato', new Date((opz.ora || Date.now()) - MAX_ETA_MS).toISOString(), opz)) || [];
     const rc = compitiDaNotificare(compiti, stato, opz.ora);
     compitiNotificati = rc.notificati;
     for (const k of rc.invia) {
@@ -112,10 +114,11 @@ export async function main(opz = {}) {
   let solleciti = 0;
   const daSoll = primo ? [] : daSollecitare(avvisi, notificati, stato, ora, opz.oggi);
   const haRisposte = !primo && avvisi.some(a => (a.campi || {}).chiamata === true);
-  const risposte = (daSoll.length || haRisposte) ? ((await leggiCollezione('bacheca_risposte', opz)) || []) : [];
+  // per il promemoria di partenza contano solo le risposte delle ultime ore; per il sollecito si chiedono quelle della singola chiamata
+  const risposte = haRisposte ? ((await interrogaDa('bacheca_risposte', 'ts', new Date(ora - PARTENZA_ENTRO_MS).toISOString(), opz)) || []) : [];
   if (daSoll.length) {
     for (const a of daSoll) {
-      const c = a.campi, risp = hannoRisposto(risposte, a.id), allarme = ora - Date.parse(c.creato) <= SOLLECITO_SVEGLIA_MS;
+      const c = a.campi, risp = hannoRisposto((await interrogaUguale('bacheca_risposte', 'avvisoId', a.id, opz)) || [], a.id), allarme = ora - Date.parse(c.creato) <= SOLLECITO_SVEGLIA_MS;
       try {
         const e = await inviaPush({ titolo: 'CHIAMATA DI ATTIVAZIONE · NON HAI ANCORA RISPOSTO · ' + breve(c.titolo, 60), testo: breve(c.testo, 120) || 'Apri l\'app e rispondi «Ci sono» o «Non ci sono».', tag: 'bacheca-' + a.id, icona: '🚨', allarme, urgente: true, avvisoId: a.id, url: urlAvviso(a.id) }, Object.assign({}, opz, { escludiEmail: risp.concat([c.creatoEmail]) }));
         console.log(`Sollecito chiamata «${breve(c.titolo, 40)}»: ${e.inviati}/${e.dispositivi} dispositivi (hanno già risposto ${risp.length})`);

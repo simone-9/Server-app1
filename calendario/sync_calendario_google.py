@@ -20,6 +20,7 @@ Variabili d'ambiente:
 Prova senza toccare nulla:   python sync_calendario_google.py --prova
 """
 import argparse, hashlib, json, os, sys
+import pickle
 from datetime import date, datetime, timedelta
 
 CAL_ID = (os.environ.get("GOOGLE_CALENDAR_ID") or "").strip()
@@ -228,6 +229,19 @@ def leggi_eventi_app(info):
     return {d.id: d.to_dict() for d in db.collection("calendario_eventi").stream()}
 
 
+def eventi_con_copia(info):
+    """Con EVENTI_CACHE (file temporaneo del giro) gli eventi si leggono da Firestore una volta sola: il passo del file .ics li salva, quello di Google li riusa."""
+    copia = os.environ.get("EVENTI_CACHE", "")
+    if copia and os.path.exists(copia):
+        with open(copia, "rb") as f:
+            return pickle.load(f)          # file scritto poco prima da questo stesso lavoro
+    eventi = leggi_eventi_app(info)
+    if copia:
+        with open(copia, "wb") as f:
+            pickle.dump(eventi, f)
+    return eventi
+
+
 def sincronizza(eventi, gc, prova=False, consenti_svuota=False):
     esistenti = gc.elenco()
     crea, aggiorna, elimina, saltati = calcola_azioni(eventi, esistenti, consenti_svuota)
@@ -263,7 +277,7 @@ def main():
     if not os.environ.get("FIREBASE_SERVICE_ACCOUNT"):
         sys.exit("Manca FIREBASE_SERVICE_ACCOUNT")
     info = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
-    eventi = leggi_eventi_app(info)
+    eventi = eventi_con_copia(info)
     if a.ics:
         os.makedirs(os.path.dirname(os.path.abspath(a.ics)), exist_ok=True)
         with open(a.ics, "w", encoding="utf-8", newline="") as f:

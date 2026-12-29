@@ -5,7 +5,7 @@
 // Gira su GitHub Actions (.github/workflows/calendario-push.yml) ogni 15 minuti e subito quando l'app lo avvia (dopo aver programmato un evento).
 // Legge solo gli eventi recenti o futuri e ricorda in «impostazioni/calendario_push» cio' che ha gia' notificato. I promemoria partono tra le 8 e le 20 (ora italiana).
 // Richiede il segreto FIREBASE_SERVICE_ACCOUNT. Senza, non fa nulla.
-import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, scriviDocumento } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, interrogaDa, scriviDocumento, leggiDocumenti, interrogaUguale } from './push.mjs';
 import { postaAttiva, inviaMail, indirizzoReale, spiegaErrore } from './posta.mjs';
 
 const FINESTRA_NUOVO_MS = 24 * 3600 * 1000;   // un evento programmato da piu' di un giorno non si annuncia piu'
@@ -101,7 +101,7 @@ export async function main(opz = {}) {
   if (!k) { console.log('::warning::Push NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now(), { oggi } = parti(ora), per = new Map();
   for (const [campo, da] of [['data', oggi], ['creato', new Date(ora - FINESTRA_NUOVO_MS).toISOString()]]) for (const r of (await interrogaDa('calendario_eventi', campo, da, opz)) || []) per.set(r.id, r);
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], stato = (impo.find(x => x.id === 'calendario_push') || {}).campi || null;
+  const impo = (await leggiDocumenti('impostazioni', ['calendario_push'], opz)) || [], stato = (impo.find(x => x.id === 'calendario_push') || {}).campi || null;
   const { eventi, stato: nuovo, primo } = daNotificare([...per.values()], stato, ora);
   let inviate = 0, errori = 0;
   if (eventi.length) {
@@ -125,15 +125,18 @@ export async function main(opz = {}) {
   }
   // corsi in programma: promemoria agli iscritti (stato proprio, senza primo avvio: iscriversi a un corso vicino e' voluto)
   try {
-    const fo = ((await leggiCollezione('formazione', opz)) || []).filter(f => (f.campi || {}).stato === 'programmata');
-    if (fo.length) {
-      const gia = (stato && stato.corsi) || [], isc = (await leggiCollezione('formazione_iscrizioni', opz)) || [], vol = (await leggiCollezione('volontari', opz)) || [];
+    const fo = (await interrogaUguale('formazione', 'stato', 'programmata', opz)) || [];
+    const gia = (stato && stato.corsi) || [];
+    // iscritti e volontari si leggono solo quando c'e' davvero un promemoria da preparare adesso
+    if (corsiDaNotificare(fo, [], [], gia, ora).chiavi.length) {
+      const isc = (await leggiCollezione('formazione_iscrizioni', opz)) || [], vol = (await leggiCollezione('volontari', opz)) || [];
       const r = corsiDaNotificare(fo, isc, vol, gia, ora); nuovo.corsi = [...gia, ...r.chiavi].slice(-MAX_CHIAVI);
       for (const x of r.out) {
         try { const e = await inviaPush(messaggioCorso(x), Object.assign({}, opz, { soloEmail: x.dest })); console.log(`Push corso «${breve(x.c.titolo, 30)}»: ${e.inviati}/${e.dispositivi} dispositivi`); inviate++; }
         catch (e) { errori++; console.log('::error::Push corso non inviata: ' + e.message); nuovo.corsi = nuovo.corsi.filter(k => k !== x.k); }
       }
     } else if (stato && stato.corsi) nuovo.corsi = stato.corsi;
+    else if (fo.length) nuovo.corsi = [];
   } catch (e) { errori++; console.log('::error::Corsi in programma non elaborati: ' + e.message); }
   if (primo || inviate || errori || !stato || JSON.stringify(nuovo) !== JSON.stringify({ nuovi: stato.nuovi || [], promemoria: stato.promemoria || [], ...(nuovo.corsi ? { corsi: stato.corsi || [] } : {}) })) await scriviDocumento('impostazioni', 'calendario_push', Object.assign({}, nuovo, { aggiornato: new Date(ora).toISOString() }), opz);
   console.log(primo ? 'Primo avvio: eventi esistenti registrati, nessun annuncio.' : `Notifiche da inviare: ${eventi.length}, inviate: ${inviate}.`);

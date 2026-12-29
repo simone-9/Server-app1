@@ -8,7 +8,7 @@
 // valori impossibili NON conta come indicatore acceso e blocca i contatori (non apre e non chiude); dopo una chiusura manuale c'e' una pausa.
 // Impostazioni scritte dall'app (solo Admin): impostazioni/attenzione. Stato per l'app: impostazioni/attenzione_stato. Modalita' PROVA
 // (predefinita): avvisi solo a emailProva, se vuota agli Admin.
-import { inviaPush, chiaveServizio, leggiCollezione, aggiornaCampi } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, aggiornaCampi, leggiDocumenti } from './push.mjs';
 import { indirizzi } from './terremoti.mjs';
 
 export const PREDEFINITI = {
@@ -226,10 +226,10 @@ export async function main(opz = {}) {
   const env = opz.env || process.env;
   if (!chiaveServizio(env)) { console.log('::warning::Attenzione: episodi NON attivi, manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now();
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], doc = (id) => (impo.find((x) => x.id === id) || {}).campi || null;
+  const impo = (await leggiDocumenti('impostazioni', ['attenzione', 'attenzione_stato'], opz)) || [], doc = (id) => (impo.find((x) => x.id === id) || {}).campi || null;
   const cfg = configurazione(doc('attenzione'));
   if (!cfg.attivo) { console.log('Episodio di attenzione spento dalle impostazioni.'); return { spento: true }; }
-  const ruoli = (await leggiCollezione('ruoli', opz)) || [];
+  let ruoli = null;   // si leggono solo se c'e' un avviso da mandare
   let idro = null;
   try { idro = await (opz.leggiIdro || leggiIdro)(opz.fetch || fetch, env); } catch (e) { console.log('::warning::Attenzione: idro.json non letto: ' + e.message); }
   let cfd = null;
@@ -242,7 +242,7 @@ export async function main(opz = {}) {
   let inviati = 0;
   for (const a of r.avvisi) {
     const m = messaggio(a.tipo, a.ep, cfg); if (cfg.notte === false) m.urgente = false;
-    try { const x = await inviaPush(m, Object.assign({}, opz, { soloEmail: indirizzi(cfg, ruoli, a.chi) })); console.log(`Push «${m.titolo}»: ${x.inviati}/${x.dispositivi} dispositivi`); inviati++; }
+    try { ruoli = ruoli || (await leggiCollezione('ruoli', opz)) || []; const x = await inviaPush(m, Object.assign({}, opz, { soloEmail: indirizzi(cfg, ruoli, a.chi) })); console.log(`Push «${m.titolo}»: ${x.inviati}/${x.dispositivi} dispositivi`); inviati++; }
     catch (e) { console.log('::error::Push attenzione non inviata: ' + e.message); }
   }
   for (const e of r.episodi) await aggiornaCampi('episodi_attenzione', e.id, e.campi, opz);
@@ -253,7 +253,7 @@ export async function main(opz = {}) {
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
   if (process.argv[2] === 'prova') {   // messaggio di prova ai destinatari della modalita' prova
-    const cfg = configurazione(((await leggiCollezione('impostazioni')) || []).find((x) => x.id === 'attenzione')?.campi);
+    const cfg = configurazione(((await leggiDocumenti('impostazioni', ['attenzione'])) || [])[0]?.campi);
     const ruoli = (await leggiCollezione('ruoli')) || [];
     const x = await inviaPush({ titolo: 'PROVA · Episodio di attenzione: 2 indicatori accesi', testo: 'Messaggio di prova. Nessun episodio reale, nessuna emergenza.', tag: 'attenzione-prova', icona: '👀' }, { soloEmail: indirizzi(Object.assign({}, cfg, { prova: true }), ruoli) });
     console.log('Prova inviata: ' + JSON.stringify(x));

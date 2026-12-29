@@ -139,15 +139,36 @@ export async function leggiCollezione(coll, opzioni = {}) {
   return out;
 }
 
-// Legge solo i documenti di una raccolta il cui campo testuale (data ISO) e' >= daIso: una interrogazione, cosi' non si leggono ogni volta tutte le richieste storiche.
-// Ritorna [{ id, campi }] (stesso formato di leggiCollezione). Il campo deve avere l'indice automatico di Firestore (campo singolo).
-export async function interrogaDa(coll, campo, daIso, opzioni = {}) {
+// Legge singoli documenti (una lettura per documento) invece di tutta la raccolta: per «impostazioni» bastano quelli che servono al giro.
+// Ritorna [{ id, campi }] con i soli documenti esistenti (stesso formato di leggiCollezione), null se manca la chiave.
+export async function leggiDocumenti(coll, ids, opzioni = {}) {
   const f = opzioni.fetch || fetch, k = chiaveServizio(opzioni.env || process.env);
   if (!k) return null;
-  const tok = await accessToken(k, f), padre = PREFISSO ? PREFISSO.replace(/\/$/, '') : '';
+  const tok = await accessToken(k, f);
+  const out = await Promise.all(ids.map(async (id) => {
+    const r = await f(`https://firestore.googleapis.com/v1/projects/${k.project_id}/databases/(default)/documents/${PREFISSO}${coll}/${encodeURIComponent(id)}`, { headers: { authorization: 'Bearer ' + tok } });
+    if (r.status === 404) return null;
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`Lettura di ${coll}/${id} non riuscita (${r.status}): ` + JSON.stringify(j).slice(0, 200));
+    return { id, campi: daFs({ mapValue: { fields: j.fields || {} } }) };
+  }));
+  return out.filter(Boolean);
+}
+
+// Legge solo i documenti di una raccolta il cui campo testuale (data ISO) e' >= daIso: una interrogazione, cosi' non si leggono ogni volta tutte le richieste storiche.
+// Ritorna [{ id, campi }] (stesso formato di leggiCollezione). Il campo deve avere l'indice automatico di Firestore (campo singolo).
+export async function interrogaDa(coll, campo, daIso, opzioni = {}) { return interroga(coll, campo, 'GREATER_THAN_OR_EQUAL', daIso, opzioni); }
+// Come sopra, ma solo i documenti il cui campo testuale e' uguale a «valore».
+export async function interrogaUguale(coll, campo, valore, opzioni = {}) { return interroga(coll, campo, 'EQUAL', valore, opzioni); }
+// «coll» puo' essere anche una sottoraccolta (es. moduli_dati/viabilita/segnalazioni).
+async function interroga(coll, campo, op, valore, opzioni) {
+  const f = opzioni.fetch || fetch, k = chiaveServizio(opzioni.env || process.env);
+  if (!k) return null;
+  const parti = (PREFISSO + coll).split('/'), nome = parti.pop();
+  const tok = await accessToken(k, f), padre = parti.join('/');
   const r = await f(`https://firestore.googleapis.com/v1/projects/${k.project_id}/databases/(default)/documents${padre ? '/' + padre : ''}:runQuery`, {
     method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
-    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: campo }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: daIso } } }, limit: 500 } }) });
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: nome }], where: { fieldFilter: { field: { fieldPath: campo }, op, value: { stringValue: valore } } }, limit: 500 } }) });
   const j = await r.json().catch(() => null);
   if (!r.ok || !Array.isArray(j)) throw new Error(`Interrogazione di ${coll} non riuscita (${r.status}): ` + JSON.stringify(j).slice(0, 200));
   return j.filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), campi: daFs({ mapValue: { fields: x.document.fields || {} } }) }));
@@ -189,7 +210,7 @@ export async function leggiConfigGruppo(opzioni = {}) {
   const env = opzioni.env || process.env;
   if (env.GRUPPO_CONFIG_FILE) { try { return JSON.parse(readFileSync(env.GRUPPO_CONFIG_FILE, 'utf8')); } catch (e) { return null; } }
   try {
-    const imp = await leggiCollezione('impostazioni', opzioni), d = imp && imp.find(x => x.id === 'gruppo');
+    const imp = await leggiDocumenti('impostazioni', ['gruppo'], opzioni), d = imp && imp[0];
     return d ? d.campi : null;
   } catch (e) { console.log('::warning::Impostazioni del gruppo non lette: ' + e.message); return null; }
 }

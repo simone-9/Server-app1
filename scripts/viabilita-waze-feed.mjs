@@ -6,7 +6,7 @@
 // DA CONTROLLARE con la specifica CIFS ufficiale prima del primo invio reale: valori ammessi di «subtype» (qui ROAD_CLOSED_HAZARD) e validazione dello schema da Partner Hub.
 // Waze richiede: tratto di almeno 30 m e al massimo 20 km, nome della strada; inizio da non cambiare finche' la chiusura e' attiva (qui: ora di conferma).
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { chiaveServizio, leggiCollezione } from './push.mjs';
+import { chiaveServizio, leggiCollezione, leggiDocumenti } from './push.mjs';
 
 const km = (a, b, c, d) => { const R = 6371, r = Math.PI / 180, dl = (c - a) * r, dg = (d - b) * r, h = Math.sin(dl / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 export function coppie(poli) { const n = String(poli || '').trim().split(/\s+/).map(Number); if (n.length < 4 || n.length % 2 || !n.every(Number.isFinite)) return null; const out = []; for (let i = 0; i < n.length; i += 2) out.push([n[i], n[i + 1]]); return out; }
@@ -32,7 +32,7 @@ export async function main(opz = {}) {
   const env = opz.env || process.env, uscita = env.FEED_OUT || 'waze-feed/cifs.json';
   if (!chiaveServizio(env)) { console.log('::warning::Feed Waze NON attivo: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const o = Object.assign({}, opz, { env });
-  const mod = ((await leggiCollezione('impostazioni', o)) || []).find(x => x.id === 'moduli');
+  const mod = ((await leggiDocumenti('impostazioni', ['moduli'], o)) || []).find(x => x.id === 'moduli');
   const cfg = (((await leggiCollezione('moduli_dati/viabilita/config', o)) || []).find(x => x.id === 'impostazioni') || {}).campi || {};
   if (!mod || !(mod.campi.attivi && mod.campi.attivi.viabilita === true) || cfg.wazeOut !== true) { console.log('Invio a Waze non attivo: nessun feed.'); return { spento: true }; }
   const { feed, scartate } = costruisciFeed((await leggiCollezione('moduli_dati/viabilita/segnalazioni', o)) || [], opz.ora || Date.now());

@@ -1,3 +1,4 @@
+import { finto } from './finto-firestore.mjs';
 import assert from 'node:assert/strict';
 const T = await import('../scripts/terremoti.mjs');
 const { configurazione, distanzaKm, fascia, leggiTestoIngv, elabora, messaggio, statoFonte, indirizzi, urlIngv, main } = T;
@@ -86,14 +87,14 @@ const rete = (statoFonteDoc) => async (url, init = {}) => {
   if (url.includes('/push_dispositivi')) return ok({ documents: ['a@x.it', 'b@x.it'].map((e) => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
   throw new Error('url non previsto ' + url);
 };
-let out = await main({ env, fetch: rete(), ora, leggi: async () => feed });
+let out = await main({ env, fetch: finto(rete()), ora, leggi: async () => feed });
 assert.equal(out.avvisi, 1); assert.deepEqual(sent.map((x) => x.token), ['tok-a@x.it'], 'prova: solo a emailProva');
 assert.match(sent[0].data.titolo, /^PROVA · Terremoto M 2,8/);
 assert.ok(scritti.some((x) => x.url.includes('terremoti_eventi/41000001') && x.body.fields.notificato.integerValue === '1'), 'evento salvato come avvisato');
 assert.ok(scritti.some((x) => x.url.includes('impostazioni/terremoti_fonte')));
 // fonte giu' da 20 minuti: avviso agli Admin
 sent.length = 0; scritti.length = 0;
-out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); } });
+out = await main({ env, fetch: finto(rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) })), ora, leggi: async () => { throw new Error('timeout'); } });
 assert.equal(out.ok, false); assert.equal(sent.length, 1); assert.match(sent[0].data.titolo, /Monitor terremoti fermo/); assert.equal(sent[0].data.tag, 'terremoto-fonte-ferma');
 // senza segreto: niente
 assert.deepEqual(await main({ env: {} }), { saltato: true });
@@ -131,7 +132,7 @@ assert.equal(rE.scritture.length, 0, 'la riserva non scrive un evento gia\' noto
 assert.equal(trovaGemello({ id: 'x', t: ora - 3600000, lat: 45.5, lon: 11.86 }, s1), null);
 // 7. main: INGV giu', EMSC ok -> avviso dalla riserva, stato fonte con riserva
 sent.length = 0; scritti.length = 0;
-out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => emsc });
+out = await main({ env, fetch: finto(rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) })), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => emsc });
 assert.equal(out.ok, false); assert.equal(out.avvisi, 1);
 assert.ok(sent.some((x) => /Terremoto M 2,9/.test(x.data.titolo) && /EMSC-CSEM \(riserva\)/.test(x.data.testo)), 'avviso dalla riserva');
 assert.ok(sent.some((x) => x.data.tag === 'terremoto-fonte-riserva'), 'l\'Admin sa che e\' in uso la riserva');
@@ -140,6 +141,6 @@ const fonteScr = scritti.find((x) => x.url.includes('impostazioni/terremoti_font
 assert.equal(fonteScr.body.fields.riserva.booleanValue, true); assert.ok(fonteScr.body.fields.ultimoOkEmsc);
 // 8. INGV e EMSC giu': nessun avviso e messaggio «fermo» che lo dice
 sent.length = 0; scritti.length = 0;
-out = await main({ env, fetch: rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) }), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => { throw new Error('rete'); } });
+out = await main({ env, fetch: finto(rete({ primoErrore: S(new Date(ora - 20 * 60000).toISOString()) })), ora, leggi: async () => { throw new Error('timeout'); }, leggiEmsc: async () => { throw new Error('rete'); } });
 assert.equal(out.avvisi, 0); assert.match(sent[0].data.testo, /nemmeno la riserva EMSC/);
 console.log('TERREMOTI OK');

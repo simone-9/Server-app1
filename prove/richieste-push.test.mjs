@@ -1,3 +1,4 @@
+import { finto } from './finto-firestore.mjs';
 import { generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 const { daNotificare, destinatari, messaggio, main } = await import('../scripts/richieste-push.mjs');
@@ -65,9 +66,9 @@ const fetchF = async (url, init = {}) => {
   if (url.includes('/push_dispositivi')) return ok({ documents: ['admin@x.it', 'cs@x.it', 'v2@x.it', 'op@x.it'].map(e => ({ name: '.../push_dispositivi/' + e, fields: { token: S('tok-' + e), email: S(e) } })) });
   throw new Error('url non previsto ' + url);
 };
-let out = await main({ env, fetch: fetchF, ora }); assert.ok(out.primo); assert.equal(sent.length, 0, 'primo avvio: nessuna notifica'); assert.equal(scritti.length, 1);
+let out = await main({ env, fetch: finto(fetchF, { interroga: false }), ora }); assert.ok(out.primo); assert.equal(sent.length, 0, 'primo avvio: nessuna notifica'); assert.equal(scritti.length, 1);
 stato = { urgenti: { arrayValue: { values: [] } }, assegnate: { arrayValue: { values: [] } }, rapporti: { arrayValue: { values: [] } }, notizie: { arrayValue: { values: [] } } };
-out = await main({ env, fetch: fetchF, ora });
+out = await main({ env, fetch: finto(fetchF, { interroga: false }), ora });
 const per = Object.fromEntries(sent.map(s => [s.token, (per0 => per0)(s.data.tag)])); console.log(sent.map(s => s.token + ' <- ' + s.data.titolo));
 const mappa = {}; sent.forEach(s => (mappa[s.data.tag] = mappa[s.data.tag] || []).push(s.token));
 assert.deepEqual(mappa['richiesta-urg-u1'].sort(), ['tok-admin@x.it', 'tok-cs@x.it']);

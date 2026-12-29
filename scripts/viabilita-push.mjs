@@ -3,7 +3,7 @@
 // Toccando la notifica l'app si apre sulla sezione «Da verificare» del modulo (indirizzo ./?apri=mod_viabilita&sez=verifica).
 // Destinatari: Admin e chi ha il livello «scrivi» sul modulo (per ruolo o per singolo utente, dal pannello «Permessi» dell'app).
 // Gira su GitHub Actions (.github/workflows/viabilita-push.yml). Senza segreto FIREBASE_SERVICE_ACCOUNT, o a modulo spento, non fa nulla.
-import { chiaveServizio, leggiCollezione, aggiornaCampi, inviaPush } from './push.mjs';
+import { chiaveServizio, leggiCollezione, aggiornaCampi, inviaPush, leggiDocumenti, interrogaUguale } from './push.mjs';
 
 const FINESTRA_MS = 24 * 3600 * 1000;   // proposte piu' vecchie di un giorno non si notificano piu'
 const TIPI = { chiusa: 'Strada chiusa', acqua: 'Allagamento', pericolo: 'Pericolo', critico: 'Punto critico', info: 'Segnalazione' };
@@ -33,9 +33,9 @@ export async function main(opz = {}) {
   const env = opz.env || process.env;
   if (!chiaveServizio(env)) { console.log('::warning::Push viabilita\' NON attive: manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now(), o = Object.assign({}, opz, { env });
-  const impo = (await leggiCollezione('impostazioni', o)) || [], mod = impo.find(x => x.id === 'moduli');
+  const impo = (await leggiDocumenti('impostazioni', ['moduli', 'permessi'], o)) || [], mod = impo.find(x => x.id === 'moduli');
   if (!mod || !(mod.campi.attivi && mod.campi.attivi.viabilita === true)) { console.log('Modulo Viabilita\' non attivo: niente da fare.'); return { spento: true }; }
-  const nuove = daNotificare(await leggiCollezione('moduli_dati/viabilita/segnalazioni', o), ora);
+  const nuove = daNotificare(await interrogaUguale('moduli_dati/viabilita/segnalazioni', 'stato', 'proposta', o), ora);
   if (!nuove.length) { console.log('Nessuna segnalazione nuova da verificare.'); return { inviate: 0 }; }
   const dest = destinatari((await leggiCollezione('ruoli', o)) || [], (impo.find(x => x.id === 'permessi') || {}).campi, 'viabilita');
   if (!dest.length) { console.log('Nessun utente con il livello «scrivi» sul modulo: niente da avvisare.'); return { inviate: 0 }; }

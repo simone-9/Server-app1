@@ -9,7 +9,7 @@
 // (circa 5 minuti) prima di avvisare; se l'evento viene rivisto o cancellato dal catalogo, parte un avviso di correzione.
 // Impostazioni scritte dall'app (dashboard, solo Admin): impostazioni/terremoti. Eventi: terremoti_eventi/<id INGV>.
 // Stato della fonte: impostazioni/terremoti_fonte. Modalita' PROVA (predefinita): avvisi solo a emailProva, se vuota agli Admin.
-import { inviaPush, chiaveServizio, leggiCollezione, aggiornaCampi } from './push.mjs';
+import { inviaPush, chiaveServizio, leggiCollezione, aggiornaCampi, leggiDocumenti, interrogaDa } from './push.mjs';
 
 export const PREDEFINITI = { lat: 45.4817, lon: 11.85, raggioKm: 20, magMin: 2.5, magEpisodio: 3.5, magEmergenza: 4.5, prova: true, emailProva: '', soc: false, notte: true, fonteMin: 15, attivo: true };
 const ATTESA_FASCE_ALTE_MS = 4 * 60000;     // fasce 2 e 3: si avvisa solo dopo averle riviste almeno un controllo dopo (esecuzioni a 5 minuti)
@@ -190,11 +190,12 @@ export async function main(opz = {}) {
   const k = chiaveServizio(opz.env || process.env);
   if (!k) { console.log('::warning::Terremoti: avvisi NON attivi, manca il segreto FIREBASE_SERVICE_ACCOUNT'); return { saltato: true }; }
   const ora = opz.ora || Date.now();
-  const impo = (await leggiCollezione('impostazioni', opz)) || [], doc = (id) => (impo.find((x) => x.id === id) || {}).campi || null;
+  const impo = (await leggiDocumenti('impostazioni', ['terremoti', 'terremoti_fonte'], opz)) || [], doc = (id) => (impo.find((x) => x.id === id) || {}).campi || null;
   const cfg = configurazione(doc('terremoti'));
   if (!cfg.attivo) { console.log('Controllo terremoti spento dalle impostazioni.'); return { spento: true }; }
-  const ruoli = (await leggiCollezione('ruoli', opz)) || [];
-  const salvati = Object.fromEntries(((await leggiCollezione('terremoti_eventi', opz)) || []).map((x) => [x.id, x.campi]));
+  let ruoli = null;   // si leggono solo se c'e' un avviso da mandare
+  // solo gli eventi recenti: la finestra INGV e' di 24 ore, il doppio basta anche per revisioni e cancellazioni
+  const salvati = Object.fromEntries(((await interrogaDa('terremoti_eventi', 'tempo', new Date(ora - 2 * FINESTRA_ORE * 3600000).toISOString(), opz)) || []).map((x) => [x.id, x.campi]));
   const precFonte = doc('terremoti_fonte');
   let feed = [], ok = true, riserva = false, okEmsc = null;
   try { feed = await (opz.leggi || leggiIngv)(cfg, ora, opz.fetch || fetch); } catch (e) {
@@ -205,7 +206,7 @@ export async function main(opz = {}) {
   const r = elabora(feed, salvati, cfg, ora, ok);
   let inviati = 0;
   const spedisci = async (msg, chi) => {
-    try { const x = await inviaPush(msg, Object.assign({}, opz, { soloEmail: indirizzi(cfg, ruoli, chi) })); console.log(`Push «${msg.titolo}»: ${x.inviati}/${x.dispositivi} dispositivi`); return true; }
+    try { ruoli = ruoli || (await leggiCollezione('ruoli', opz)) || []; const x = await inviaPush(msg, Object.assign({}, opz, { soloEmail: indirizzi(cfg, ruoli, chi) })); console.log(`Push «${msg.titolo}»: ${x.inviati}/${x.dispositivi} dispositivi`); return true; }
     catch (e) { console.log('::error::Push terremoti non inviata: ' + e.message); return false; }
   };
   for (const a of r.avvisi) {
@@ -229,7 +230,7 @@ export async function main(opz = {}) {
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
   if (process.argv[2] === 'prova') {   // messaggio di prova ai destinatari della modalita' prova
-    const cfg = configurazione(((await leggiCollezione('impostazioni')) || []).find((x) => x.id === 'terremoti')?.campi);
+    const cfg = configurazione(((await leggiDocumenti('impostazioni', ['terremoti'])) || [])[0]?.campi);
     const ruoli = (await leggiCollezione('ruoli')) || [];
     const x = await inviaPush({ titolo: 'PROVA · Terremoto M 3,0 a 10 km da Curtarolo', testo: 'Messaggio di prova del monitor terremoti. Nessun evento reale.', tag: 'terremoto-prova', icona: '🌍' }, { soloEmail: indirizzi(Object.assign({}, cfg, { prova: true }), ruoli) });
     console.log('Prova inviata: ' + JSON.stringify(x));

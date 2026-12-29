@@ -1,3 +1,4 @@
+import { finto } from './finto-firestore.mjs';
 import { generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -56,19 +57,19 @@ const rete = (attivo, cfg) => { const log = { patch: [], get: [] };
     if (url.includes('/moduli_dati/viabilita/segnalazioni')) return ok({ documents: [{ name: '.../segnalazioni/tomtom_a1', fields: { stato: S_('confermata'), fonte: S_('tomtom'), visto: S_(m(100)) } }, { name: '.../segnalazioni/ok1', fields: { stato: S_('confermata'), tipo: S_('chiusa'), inviaWaze: B_(true), fonte: S_('manuale'), strada: S_('Via Roma'), titolo: S_('Sottopasso chiuso'), polilinea: S_('45.510000 11.860000 45.511000 11.861000'), confermataIl: S_(m(20)), ts: S_(m(25)) } }] });
     throw new Error('url non previsto ' + url); };
   return { fetchF, log }; };
-let r = rete(false, { tomtom: true }); let out = await main({ env, fetch: r.fetchF, ora }); assert.ok(out.spento); assert.equal(r.log.patch.length, 0, 'modulo spento: non scrive');
-r = rete(null, {}); out = await main({ env, fetch: r.fetchF, ora }); assert.ok(out.spento);
-r = rete(true, { tomtom: true, wazeIn: true, lat: 45.515, lon: 11.865, raggioKm: 8, scadenzaOre: 6 }); out = await main({ env, fetch: r.fetchF, ora });
+let r = rete(false, { tomtom: true }); let out = await main({ env, fetch: finto(r.fetchF), ora }); assert.ok(out.spento); assert.equal(r.log.patch.length, 0, 'modulo spento: non scrive');
+r = rete(null, {}); out = await main({ env, fetch: finto(r.fetchF), ora }); assert.ok(out.spento);
+r = rete(true, { tomtom: true, wazeIn: true, lat: 45.515, lon: 11.865, raggioKm: 8, scadenzaOre: 6 }); out = await main({ env, fetch: finto(r.fetchF), ora });
 assert.equal(out.viste, 4); assert.equal(r.log.get.length, 2); assert.ok(r.log.get[0].includes('bbox=') && r.log.get[0].includes('incidentDetails'));
 const ids = r.log.patch.map(p => decodeURIComponent(p.url.split('?')[0].split('/').pop())).sort(); assert.deepEqual(ids, ['tomtom_a1', 'tomtom_a2', 'waze_u1', 'waze_u2']);
 const pa1 = r.log.patch.find(p => p.url.includes('tomtom_a1')); assert.equal(pa1.url.split('?')[1], 'updateMask.fieldPaths=visto', 'sulle esistenti si scrive solo «visto»'); assert.deepEqual(Object.keys(pa1.body.fields), ['visto']);
 const pa2 = r.log.patch.find(p => p.url.includes('tomtom_a2')); assert.equal(pa2.body.fields.stato.stringValue, 'proposta'); assert.ok(!('id' in pa2.body.fields));
-r = rete(true, { tomtom: true }); const logSalvi = []; const orig = console.log; console.log = (x) => logSalvi.push(String(x)); out = await main({ env: Object.assign({}, env, { TOMTOM_API_KEY: '' }), fetch: r.fetchF, ora }); console.log = orig; assert.equal(r.log.patch.length, 0); assert.ok(logSalvi.some(x => /manca il segreto TOMTOM_API_KEY/.test(x)));
+r = rete(true, { tomtom: true }); const logSalvi = []; const orig = console.log; console.log = (x) => logSalvi.push(String(x)); out = await main({ env: Object.assign({}, env, { TOMTOM_API_KEY: '' }), fetch: finto(r.fetchF), ora }); console.log = orig; assert.equal(r.log.patch.length, 0); assert.ok(logSalvi.some(x => /manca il segreto TOMTOM_API_KEY/.test(x)));
 // la chiave non compare nei messaggi di errore
-const rotta = rete(true, { tomtom: true }); const f2 = async (u, i) => u.startsWith('https://api.tomtom.com') ? { ok: false, status: 500 } : rotta.fetchF(u, i); const salvi = []; console.log = (x) => salvi.push(String(x)); await main({ env, fetch: f2, ora }); console.log = orig; process.exitCode = 0; assert.ok(!salvi.join('\n').includes('SEGRETISSIMA'));
+const rotta = rete(true, { tomtom: true }); const f2 = async (u, i) => u.startsWith('https://api.tomtom.com') ? { ok: false, status: 500 } : rotta.fetchF(u, i); const salvi = []; console.log = (x) => salvi.push(String(x)); await main({ env, fetch: finto(f2), ora }); console.log = orig; process.exitCode = 0; assert.ok(!salvi.join('\n').includes('SEGRETISSIMA'));
 // feed completo
-const dir = mkdtempSync(tmpdir() + '/feed-'); r = rete(true, { wazeOut: true }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/cifs.json' }), fetch: r.fetchF, ora }); assert.equal(out.chiusure, 1); assert.equal(JSON.parse(readFileSync(dir + '/cifs.json', 'utf8')).incidents[0].id, 'ok1');
-r = rete(true, { wazeOut: false }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/x.json' }), fetch: r.fetchF, ora }); assert.ok(out.spento, 'invio a Waze spento: nessun feed');
+const dir = mkdtempSync(tmpdir() + '/feed-'); r = rete(true, { wazeOut: true }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/cifs.json' }), fetch: finto(r.fetchF), ora }); assert.equal(out.chiusure, 1); assert.equal(JSON.parse(readFileSync(dir + '/cifs.json', 'utf8')).incidents[0].id, 'ok1');
+r = rete(true, { wazeOut: false }); out = await mainFeed({ env: Object.assign({}, env, { FEED_OUT: dir + '/x.json' }), fetch: finto(r.fetchF), ora }); assert.ok(out.spento, 'invio a Waze spento: nessun feed');
 
 // ---- Waze sulla mappa (ingorghi e segnalazioni): feed finto nel formato dei feed Waze for Cities (prove/waze-feed-finto.json)
 {
@@ -80,8 +81,8 @@ r = rete(true, { wazeOut: false }); out = await mainFeed({ env: Object.assign({}
   assert.deepEqual(trafficoWaze({}, conf), { jam: 0, avvisi: 0, scartati: 0, dati: '{"j":[],"a":[]}' }, 'feed vuoto');
   // dal flusso completo: con la sola opzione «wazeMappa» si scrive un solo documento e nessuna segnalazione
   const wzSalvato = Object.assign({}, wz); Object.assign(wz, fw);
-  r = rete(true, { wazeMappa: true, lat: 45.515, lon: 11.865, raggioKm: 8 }); out = await main({ env, fetch: r.fetchF, ora }); Object.keys(wz).forEach(k => delete wz[k]); Object.assign(wz, wzSalvato);
+  r = rete(true, { wazeMappa: true, lat: 45.515, lon: 11.865, raggioKm: 8 }); out = await main({ env, fetch: finto(r.fetchF), ora }); Object.keys(wz).forEach(k => delete wz[k]); Object.assign(wz, wzSalvato);
   assert.equal(r.log.patch.length, 1); assert.match(r.log.patch[0].url, /config\/waze_traffico/); const f = r.log.patch[0].body.fields; assert.equal(f.nJam.integerValue, '2'); assert.equal(f.nAvvisi.integerValue, '3'); assert.equal(JSON.parse(f.dati.stringValue).j.length, 2);
-  r = rete(true, { wazeMappa: false, wazeIn: false, tomtom: false }); out = await main({ env, fetch: r.fetchF, ora }); assert.equal(r.log.patch.length, 0, 'spento: nessuna scrittura'); assert.equal(r.log.get.length, 0, 'spento: il feed non si legge');
+  r = rete(true, { wazeMappa: false, wazeIn: false, tomtom: false }); out = await main({ env, fetch: finto(r.fetchF), ora }); assert.equal(r.log.patch.length, 0, 'spento: nessuna scrittura'); assert.equal(r.log.get.length, 0, 'spento: il feed non si legge');
 }
 console.log('VIABILITA OK');
