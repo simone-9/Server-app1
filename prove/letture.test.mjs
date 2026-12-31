@@ -20,6 +20,7 @@ assert.deepEqual(await giro('richieste-push'), []);
 assert.deepEqual(await giro('bacheca-push'), []);
 assert.deepEqual(await giro('calendario-push'), []);
 assert.deepEqual(await giro('viabilita-push'), []);
+assert.deepEqual(await giro('turni-push'), []);
 assert.deepEqual(await giro('terremoti', { leggi: async () => [] }), []);
 assert.deepEqual(await giro('scadenze-push', {}, ['guasti']), []);
 // l'episodio di attenzione legge ancora le allerte CFD (pulite dopo 15 giorni) e i pochi episodi

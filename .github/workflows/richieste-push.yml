@@ -40,3 +40,10 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+      # Turni e reperibilita': nuovi turni da confermare, promemoria, richieste di cambio (niente se il modulo e' spento).
+      - name: Notifica i turni e le richieste di cambio
+        if: ${{ !cancelled() }}
+        run: node scripts/turni-push.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
