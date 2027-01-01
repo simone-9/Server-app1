@@ -47,3 +47,34 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+
+  # Sito pubblico del gruppo (modulo «Sito web» dell'app): notizie e foto sul ramo «sito», solo se sono cambiate. Lavoro a parte: non rallenta le notifiche.
+  sito:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Scarica quello che c'e' gia' sul ramo «sito»
+        run: |
+          mkdir -p /tmp/sito-prima /tmp/sito-nuovo
+          if git fetch -q --depth=1 origin sito 2>/dev/null; then git archive FETCH_HEAD | tar -x -C /tmp/sito-prima; fi
+      - name: Prepara notizie e foto
+        run: node scripts/sito-pubblica.mjs /tmp/sito-prima /tmp/sito-nuovo
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRUPPO_ID: ${{ vars.GRUPPO_ID }}
+      - name: Pubblica sul ramo «sito» (un solo commit, le foto tolte spariscono)
+        run: |
+          [ -f /tmp/sito-nuovo/sito.json ] || exit 0
+          cd /tmp/sito-nuovo
+          git init -q -b sito
+          git config user.name "sito-bot"
+          git config user.email "sito-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Sito aggiornato"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" sito
