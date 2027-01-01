@@ -26,6 +26,9 @@ export function daNotificare(eventi, stato, ora = Date.now()) {
   const primo = !stato, { oggi, ore } = parti(ora);
   const gia = { nuovi: new Set((stato && stato.nuovi) || []), promemoria: new Set((stato && stato.promemoria) || []) };
   const nuovi = [], promemoria = [], out = [];
+  // appuntamenti inseriti insieme con un annuncio solo nelle ultime 12 ore: come per quelli singoli, l'annuncio basta e non parte subito anche il promemoria
+  const annunci = eventi.map(e => e.campi || {}).filter(c => Number(c.annuncio) > 1).map(c => Date.parse(c.creato || '')).filter(t => !isNaN(t) && ora - t < 12 * 3600 * 1000);
+  const gruppo = (c) => { const i = Date.parse(c.inserito || ''); return !isNaN(i) && annunci.some(t => t >= i && t - i < 15 * 60000); };
   for (const e of eventi) {
     const c = e.campi || {}; if (!c.titolo || !/^\d{4}-\d{2}-\d{2}$/.test(c.data || '')) continue;
     const t = Date.parse(c.creato || ''), annunciato = !gia.nuovi.has(e.id), recente = !isNaN(t) && ora - t <= FINESTRA_NUOVO_MS && t - ora < 60000;
@@ -33,7 +36,7 @@ export function daNotificare(eventi, stato, ora = Date.now()) {
     if (annunciato && !isNaN(t) && fine(c) >= oggi && (primo || recente)) { nuovi.push(e.id); if (!primo) { out.push({ tipo: 'nuovo', id: e.id, c }); appenaAnnunciato = true; } }
     if (primo || ore < ORA_DA || ore >= ORA_A || appenaAnnunciato) continue;
     const n = giorniA(oggi, c.data); if (!GIORNI_PROMEMORIA.includes(n)) continue;
-    if (!isNaN(t) && ora - t < 12 * 3600 * 1000) continue;   // appena programmato: l'annuncio basta
+    if ((!isNaN(t) && ora - t < 12 * 3600 * 1000) || gruppo(c)) continue;   // appena programmato: l'annuncio basta
     const k = e.id + '|' + n; if (gia.promemoria.has(k)) continue;
     promemoria.push(k); out.push({ tipo: 'promemoria', id: e.id, c, giorni: n });
     if (n === 1) { const ks = e.id + '|1si'; if (!gia.promemoria.has(ks)) { promemoria.push(ks); out.push({ tipo: 'promemoria-si', id: e.id, c, giorni: 1 }); } }   // il giorno prima anche a chi ha detto «Ci sono»
@@ -140,7 +143,10 @@ export async function main(opz = {}) {
     } else if (stato && stato.corsi) nuovo.corsi = stato.corsi;
     else if (fo.length) nuovo.corsi = [];
   } catch (e) { errori++; console.log('::error::Corsi in programma non elaborati: ' + e.message); }
-  if (primo || inviate || errori || !stato || JSON.stringify(nuovo) !== JSON.stringify({ nuovi: stato.nuovi || [], promemoria: stato.promemoria || [], ...(nuovo.corsi ? { corsi: stato.corsi || [] } : {}) })) await scriviDocumento('impostazioni', 'calendario_push', Object.assign({}, nuovo, { aggiornato: new Date(ora).toISOString() }), opz);
+  if (primo || inviate || errori || !stato || JSON.stringify(nuovo) !== JSON.stringify({ nuovi: stato.nuovi || [], promemoria: stato.promemoria || [], ...(nuovo.corsi ? { corsi: stato.corsi || [] } : {}) })) {
+    // se non si salva cio' che e' stato inviato, al giro dopo ripartirebbe tutto: si riprova
+    for (let n = 1; ; n++) { try { await scriviDocumento('impostazioni', 'calendario_push', Object.assign({}, nuovo, { aggiornato: new Date(ora).toISOString() }), opz); break; } catch (e) { if (n >= 3) throw e; await new Promise(x => setTimeout(x, n * 1000)); } }
+  }
   console.log(primo ? 'Primo avvio: eventi esistenti registrati, nessun annuncio.' : `Notifiche da inviare: ${eventi.length}, inviate: ${inviate}.`);
   if (errori) process.exitCode = 1;
   return { inviate, errori, primo };

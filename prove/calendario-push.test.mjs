@@ -64,4 +64,12 @@ const mappa = {}; sent.forEach(s => (mappa[s.data.tag] = mappa[s.data.tag] || []
 assert.deepEqual(mappa['calendario-new-n1'].sort(), ['tok-admin@x.it', 'tok-v1@x.it', 'tok-v2@x.it']);
 assert.deepEqual(mappa['calendario-ric-p3-3'].sort(), ['tok-admin@x.it', 'tok-v2@x.it'], 'v1 ha gia risposto, il monitor non e avvisato');
 assert.equal(out.inviate, 2); assert.equal(Object.keys(mappa).length, 2);
+// --- tanti insieme con annuncio: niente promemoria nelle prime 12 ore; senza annuncio o il giorno dopo il promemoria parte
+const g1 = E('g1', { data: '2026-11-07', creato: m(2), inserito: m(3), annuncio: 3 }), g2 = E('g2', { data: '2026-11-07', creato: undefined, inserito: m(3) }), g3 = E('g3', { data: '2026-11-09', creato: undefined, inserito: m(60 * 5) });
+assert.deepEqual(daNotificare([g1, g2, g3], vuoto, ora).eventi.map(e => e.id + ':' + e.tipo), ['g1:nuovo', 'g3:promemoria']);
+// --- un errore di rete a meta' giro: gli altri la ricevono, lo stato si salva e il giro dopo non la rimanda
+const inviaF = (rotto) => async (u, i = {}) => { if (u.includes('fcm.googleapis') && rotto(JSON.parse(i.body).message.token)) throw new Error('rete caduta'); return fetchF(u, i); };
+sent.length = 0; out = await main({ env, fetch: finto(inviaF((t) => t === 'tok-v1@x.it'), { interroga: false }), ora });
+assert.equal(sent.filter(s => s.data.tag === 'calendario-new-n1').length, 2, 'gli altri due la ricevono'); assert.equal(out.errori, 0);
+out = await main({ env, fetch: finto(inviaF(() => true), { interroga: false }), ora }); assert.ok(out.errori > 0, 'nessuno raggiunto: si riprova al giro dopo'); process.exitCode = 0;
 console.log('TUTTI I TEST OK');
