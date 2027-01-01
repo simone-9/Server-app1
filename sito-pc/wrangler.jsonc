@@ -1,0 +1,9 @@
+{
+  "name": "sito-pc",
+  "main": "worker.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  // l'id dell'archivio lo scrive il workflow «Distribuisci Worker sito-pc», che lo crea la prima volta
+  "kv_namespaces": [{ "binding": "SITO", "id": "ID_ARCHIVIO" }],
+  "vars": { "FIREBASE_PROJECT_ID": "gestione-cantieri-temporanei" }
+}
