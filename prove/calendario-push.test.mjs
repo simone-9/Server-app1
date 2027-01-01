@@ -31,6 +31,10 @@ assert.match(messaggio({ tipo: 'promemoria-si', id: 'a', giorni: 1, c: { tipo: '
 const mm = messaggio({ tipo: 'nuovo', id: 'a', c: { tipo: 'Esercitazione', titolo: 'Campo estivo', data: '2026-11-20', ora: '09:00', luogo: 'Magazzino' } });
 assert.match(mm.titolo, /Nuovo evento · Esercitazione/); assert.match(mm.testo, /20\/11 ore 09:00/); assert.equal(mm.tag, 'calendario-new-a');
 const mr = messaggio({ tipo: 'promemoria', id: 'a', giorni: 1, c: { tipo: 'Manifestazione', titolo: 'Sagra', data: '2026-11-07', tuttoGiorno: true } }); assert.match(mr.titolo, /^Domani/); assert.doesNotMatch(mr.testo, /ore/); assert.equal(mr.tag, 'calendario-ric-a-1');
+const mt = messaggio({ tipo: 'nuovo', id: 'a', c: { tipo: 'Riunione', titolo: 'Direttivo', data: '2027-01-07', ora: '20:30', annuncio: 12 } });
+assert.equal(mt.titolo, '12 nuovi appuntamenti in calendario'); assert.match(mt.testo, /Il primo: Direttivo · 07\/01 ore 20:30/); assert.equal(mt.tag, 'calendario-new-a');
+assert.match(messaggio({ tipo: 'nuovo', id: 'a', c: { tipo: 'Riunione', titolo: 'Direttivo', data: '2027-01-07', annuncio: 1 } }).titolo, /^Nuovo evento/);
+r = daNotificare([E('k1', { creato: m(1), annuncio: 3 }), E('k2', { creato: undefined }), E('k3', { creato: undefined })], vuoto, ora); assert.deepEqual(r.eventi.map(e => e.id), ['k1'], 'tanti insieme: un annuncio solo');
 assert.equal(pushAmmesso({ calendario: false }, 'calendario-new-a'), false); assert.equal(pushAmmesso({}, 'calendario-new-a'), true); assert.equal(pushAmmesso({ tutte: false }, 'calendario-ric-a-3'), false); assert.equal(pushAmmesso({ calendario: false }, 'bacheca-x'), true); assert.equal(pushAmmesso({ calendario: false, richieste: true }, 'richiesta-urg-1'), true);
 // --- main con rete finta
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
