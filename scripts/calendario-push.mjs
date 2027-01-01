@@ -1,5 +1,5 @@
 // Notifiche push (Firebase Cloud Messaging) del calendario attività, anche ad app chiusa:
-//  - NUOVO EVENTO programmato (esercitazione, manifestazione, prevenzione...) -> a tutti gli utenti (esclusi i Monitor)
+//  - NUOVO EVENTO programmato (esercitazione, manifestazione, prevenzione...) -> a tutti gli utenti (esclusi i Monitor). Se gli eventi sono stati inseriti insieme, una notifica sola con il numero
 //  - PROMEMORIA «Domani ci sei» il giorno prima a chi ha risposto «Ci sono» (push e, se la posta del gruppo e' configurata, anche email dalla casella Gmail)
 //  - PROMEMORIA 3 giorni e 1 giorno prima -> a chi non ha ancora risposto «Ci sono / Forse / Non ci sono» (il giorno prima anche a chi ha risposto «Forse»)
 // Gira su GitHub Actions (.github/workflows/calendario-push.yml) ogni 15 minuti e subito quando l'app lo avvia (dopo aver programmato un evento).
@@ -71,7 +71,9 @@ export async function mailPromemoria(ev, dest, nonConfermati, opz = {}) {
 }
 
 export function messaggio(ev) {
-  const c = ev.c, dove = c.luogo ? ' · ' + breve(c.luogo, 40) : '';
+  const c = ev.c, dove = c.luogo ? ' · ' + breve(c.luogo, 40) : '', quanti = Number(c.annuncio) || 0;
+  // inserimento di tanti appuntamenti insieme (app 3.457): solo il primo in ordine di data ha «creato» e porta il numero, quindi parte una notifica sola
+  if (ev.tipo === 'nuovo' && quanti > 1) return { titolo: `${quanti} nuovi appuntamenti in calendario`, testo: breve(`Il primo: ${c.titolo} · ${quando(c)}${dove}. Apri il calendario per vederli e rispondere.`, 140), tag: 'calendario-new-' + ev.id, icona: '📅' };
   if (ev.tipo === 'nuovo') return { titolo: 'Nuovo evento · ' + breve(c.tipo || 'Calendario', 30), testo: breve(`${c.titolo} · ${quando(c)}${dove}. Rispondi: Ci sono / Forse / Non ci sono.`, 140), tag: 'calendario-new-' + ev.id, icona: '📅' };
   if (ev.tipo === 'promemoria-si') return { titolo: 'Domani ci sei · ' + breve(c.tipo || 'Evento', 30), testo: breve(`${c.titolo} · ${quando(c)}${dove}. Hai risposto «Ci sono»: se non puoi più, aggiorna la risposta dal calendario.`, 140), tag: `calendario-si-${ev.id}`, icona: '✅' };
   return { titolo: (ev.giorni === 1 ? 'Domani · ' : 'Tra 3 giorni · ') + breve(c.tipo || 'Evento', 30), testo: breve(`${c.titolo} · ${quando(c)}${dove}. Non hai ancora confermato: rispondi dal calendario.`, 140), tag: `calendario-ric-${ev.id}-${ev.giorni}`, icona: '⏰' };
