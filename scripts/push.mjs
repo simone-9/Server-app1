@@ -96,19 +96,21 @@ export async function inviaPush(msg, opzioni = {}) {
   const escl = new Set((opzioni.escludiEmail || []).map(x => String(x || '').toLowerCase()).filter(Boolean));
   const solo = Array.isArray(opzioni.soloEmail) ? new Set(opzioni.soloEmail.map(x => String(x || '').toLowerCase()).filter(Boolean)) : null;
   const tok = await accessToken(k, f), dispositivi = (await elencoDispositivi(k, tok, f)).filter(d => !(d.email && escl.has(d.email)) && (!solo || (d.email && solo.has(d.email))) && pushAmmesso(d.pref, msg.tag, !!msg.allarme, !!msg.urgente, opzioni.ora ? new Date(opzioni.ora) : new Date()));
-  let inviati = 0, rimossi = 0;
+  let inviati = 0, rimossi = 0, rete = null;
   for (const d of dispositivi) {
-    const r = await f(`https://fcm.googleapis.com/v1/projects/${k.project_id}/messages:send`, {
+    // un errore di rete su un dispositivo non ferma gli altri: altrimenti al giro dopo la notifica ripartirebbe per tutti e chi l'aveva gia' avuta la riceverebbe doppia
+    let r; try { r = await f(`https://fcm.googleapis.com/v1/projects/${k.project_id}/messages:send`, {
       method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
       body: JSON.stringify({ message: { token: d.token, data: Object.assign({ titolo: String(msg.titolo), testo: String(msg.testo), tag: String(msg.tag || 'idro'), icona: String(msg.icona || ''), url: String(msg.url || './') }, comeAllarme(msg, d) ? { tipo: 'allarme', avvisoId: String(msg.avvisoId || '') } : {}), webpush: { headers: { Urgency: 'high', TTL: TTL_WEB } }, android: { priority: 'HIGH', ttl: comeAllarme(msg, d) ? '600s' : '3600s' } } })
-    });
+    }); } catch (e) { rete = e; console.log('::warning::Push non inviato (rete): ' + e.message); continue; }
     if (r.ok) { inviati++; continue; }
     const t = await r.text().catch(() => '');
     if (r.status === 404 || /UNREGISTERED|registration-token-not-registered|INVALID_ARGUMENT/.test(t)) {   // dispositivo non più valido: si toglie dall'elenco
-      const x = await f(`https://firestore.googleapis.com/v1/${d.nome}`, { method: 'DELETE', headers: { authorization: 'Bearer ' + tok } });
-      if (x.ok) rimossi++;
+      const x = await f(`https://firestore.googleapis.com/v1/${d.nome}`, { method: 'DELETE', headers: { authorization: 'Bearer ' + tok } }).catch(() => null);
+      if (x && x.ok) rimossi++;
     } else console.log('::warning::Push non inviato (' + r.status + '): ' + t.slice(0, 160));
   }
+  if (rete && !inviati) throw rete;   // non e' arrivata a nessuno: si puo' riprovare senza doppioni
   return { dispositivi: dispositivi.length, inviati, rimossi };
 }
 
