@@ -1,0 +1,45 @@
+name: Distribuisci Worker sito-pc
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sito-pc/**'
+      - '.github/workflows/sito-pc-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sito-pc-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Archivio KV usato solo dal sito: si cerca per nome e si crea se non c'e'
+      - name: Trova o crea l'archivio KV «sito-pc»
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTO: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CONTO/storage/kv/namespaces"
+          r=$(curl -sS -H "Authorization: Bearer $TOKEN" "$api?per_page=1000")
+          if [ "$(jq -r .success <<<"$r")" != true ]; then echo "::error::Il token Cloudflare non puo' usare Workers KV: aggiungi il permesso «Account > Workers KV Storage > Edit» al token."; jq -c .errors <<<"$r"; exit 1; fi
+          id=$(jq -r '[.result[] | select(.title == "sito-pc")][0].id // empty' <<<"$r")
+          if [ -z "$id" ]; then
+            r=$(curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title":"sito-pc"}' "$api")
+            id=$(jq -r '.result.id // empty' <<<"$r"); [ -n "$id" ] || { echo "::error::Archivio KV non creato (permesso «Workers KV Storage > Edit»?)"; jq -c .errors <<<"$r"; exit 1; }
+          fi
+          sed -i "s/ID_ARCHIVIO/$id/" sito-pc/wrangler.jsonc
+      - name: Distribuisci su Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
+          workingDirectory: sito-pc
+          command: deploy
