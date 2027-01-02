@@ -108,6 +108,36 @@ class DocumentoNonAllerta(Exception):
     """PDF valido ma di un altro tipo (es. vigilanza meteorologica): si registra come letto, senza avviso."""
 
 
+def problema_file(data: bytes):
+    """None se i byte sono un PDF completo, altrimenti il motivo in parole semplici (pagina web al posto del PDF, file troncato...)."""
+    if not data:
+        return "il sito della Regione ha mandato un file vuoto"
+    if b"%PDF-" not in data[:1024]:
+        if re.search(rb"<(!doctype|html|head|body)\b", data[:2048], re.I):
+            return "al posto del PDF il sito della Regione ha mandato una pagina web"
+        return f"il file scaricato non e' un PDF ({len(data)} byte)"
+    if b"%%EOF" not in data[-2048:]:
+        return f"il PDF scaricato e' incompleto ({len(data)} byte)"
+    return None
+
+
+def scarica_pdf(prendi, url, tentativi_rete, prove=3):
+    """Scarica il PDF e controlla che sia intero: se non lo e' lo riscarica. Dopo `prove` volte ritorna comunque l'ultimo file
+    (decide leggi_pdf, che non legge mai per approssimazione). Il log dice cosa e' arrivato, per capire il guasto."""
+    import time
+    pausa = float(os.environ.get("PAUSA_PDF", "5"))
+    for i in range(prove):
+        r = prendi(url, tentativi_rete)
+        motivo = problema_file(r.content)
+        if not motivo:
+            break
+        tipo = (getattr(r, "headers", None) or {}).get("Content-Type", "?")
+        print(f"PDF non valido, prova {i + 1} di {prove}: {motivo}; tipo {tipo}, inizio {r.content[:40]!r}")
+        if i < prove - 1:
+            time.sleep(pausa)
+    return r.content
+
+
 def leggi_pdf(data: bytes):
     import pdfplumber
     giorni, testi = [], []
@@ -378,22 +408,50 @@ def segna_letto(archivio, doc):
         archivio.scrivi("cfd_stato/letti", {"chiavi": chiavi[-300:]})
 
 
-def elabora(archivio, url, testo_link, pdf_bytes, invia=None):
+MAX_RILETTURE = 36   # un documento non letto si riprova a ogni controllo, per circa 6 ore
+
+
+def elabora(archivio, url, testo_link, pdf_bytes, invia=None, precedente=None):
+    """precedente = registrazione «errore» di un controllo passato: si rilegge senza ripetere l'avviso. Ritorna True se registrato."""
     invia = invia or invia_avviso
     doc_id, ora = hashlib.sha1(url.encode()).hexdigest()[:20], datetime.now(TZ).isoformat()
     try:
-        doc = leggi_pdf(pdf_bytes)
+        try:
+            doc = leggi_pdf(pdf_bytes)
+        except (DocumentoNonAllerta, ErroreLettura):
+            raise
+        except Exception as e:      # errore tecnico di pdfplumber: se il file e' rotto si dice il perche' in parole semplici
+            raise ErroreLettura(problema_file(pdf_bytes) or f"{type(e).__name__}: {e}")
+        if precedente and not doc["emissione"]:
+            raise ErroreLettura("data di emissione non leggibile")
     except DocumentoNonAllerta as e:
         archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "ok", "nota": str(e), "elaborato": ora})
         print("Documento ignorato (non e' un'allerta):", testo_link, "-", e)
         return False
     except Exception as e:          # qualsiasi problema = "da verificare", mai verde
-        archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "errore", "errore": str(e), "elaborato": ora})
+        archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "errore", "errore": str(e), "elaborato": ora,
+                                                     "tentativi": int(precedente.get("tentativi", 1)) + 1 if precedente else 1})
         archivio.scrivi("cfd_stato/monitor", {"daVerificare": {"url": url, "documento": testo_link, "motivo": str(e), "quando": ora}})
-        invia(f"⚠️ Monitoraggio allerte: non riesco a leggere con certezza \"{testo_link}\".\nMotivo: {e}\nVerifica a mano: {url}")
+        if not precedente:          # un solo avviso per documento, non uno a ogni rilettura
+            invia(f"⚠️ Monitoraggio allerte: non riesco a leggere con certezza \"{testo_link}\".\nMotivo: {e}\nRiprovo a ogni controllo. Intanto verifica a mano: {url}")
         print("DA VERIFICARE:", url, e)
         return False
-    return registra_documento(archivio, doc_id, url, url, doc, invia, "PDF")
+    if precedente:
+        stato = archivio.leggi("cfd_stato/monitor") or {}
+        ultima = stato.get("ultimaEmissione")
+        if ultima and datetime.fromisoformat(ultima) > doc["emissione"]:
+            # nel frattempo e' stato letto un documento piu' recente: quello vecchio non deve riscrivere i livelli
+            archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "ok", "numero": doc["numero"], "tipo": doc["tipo"], "nota": "superato da un documento piu' recente", "elaborato": ora})
+            segna_letto(archivio, doc)
+            if (stato.get("daVerificare") or {}).get("url") == url:
+                archivio.scrivi("cfd_stato/monitor", {"daVerificare": None})
+            print("Riletto ma superato da un documento piu' recente:", testo_link)
+            return False
+    registra_documento(archivio, doc_id, url, url, doc, invia, "PDF")
+    if precedente:                  # chiude l'avviso «non riesco a leggere»
+        invia(f"✅ Monitoraggio allerte: ora ho letto \"{testo_link}\".\nZona {ZONA} - {NOME_ZONA} ({COMUNE})\n"
+              + "\n".join(f"{g['giorno']} ({data_con_giorno(g['data'])}): {g['livello']}" for g in doc["giorni"]) + f"\n{url}")
+    return True
 
 
 def registra_documento(archivio, doc_id, url_doc, url_umano, doc, invia, formato):
@@ -569,15 +627,17 @@ def passo_pdf(archivio, invia, prendi, breve=False):
         docs = docs[:3]                           # solo i piu' recenti (gia' notificati: niente doppi messaggi Telegram)
     for d in reversed(docs):                      # dal piu' vecchio al piu' recente
         doc_id = hashlib.sha1(d["url"].encode()).hexdigest()[:20]
-        if not rielabora and archivio.leggi(f"cfd_documenti/{doc_id}"):
+        visto = None if rielabora else archivio.leggi(f"cfd_documenti/{doc_id}")
+        if visto and (visto.get("stato") != "errore" or int(visto.get("tentativi", 1)) >= MAX_RILETTURE):
             continue
         m = re.search(r"\bn\.?\s*(\d+/\d{4})", d["testo"])
         tipo = "Avviso" if re.search(r"avviso", d["testo"], re.I) else "Bollettino"
         if not rielabora and m and any(c.startswith(f"{tipo} {m.group(1)}#") for c in chiavi):
             archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": d["url"], "stato": "ok", "numero": m.group(1), "nota": "gia' letto da un'altra fonte", "elaborato": datetime.now(TZ).isoformat()})
             continue
-        elabora(archivio, d["url"], d["testo"], prendi(d["url"], 3 if breve else 6).content, invia)
-        nuovi += 1
+        letto = elabora(archivio, d["url"], d["testo"], scarica_pdf(prendi, d["url"], 3 if breve else 6), invia, visto)
+        if letto or not visto:                    # le riletture andate male non contano come documenti nuovi
+            nuovi += 1
     return nuovi
 
 
