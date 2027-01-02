@@ -114,7 +114,7 @@ def problema_file(data: bytes):
         return "il sito della Regione ha mandato un file vuoto"
     if b"%PDF-" not in data[:1024]:
         if re.search(rb"<(!doctype|html|head|body)\b", data[:2048], re.I):
-            return "al posto del PDF il sito della Regione ha mandato una pagina web"
+            return "al posto del PDF il sito della Regione ha mandato una pagina web (di solito il documento non e' ancora pubblico)"
         return f"il file scaricato non e' un PDF ({len(data)} byte)"
     if b"%%EOF" not in data[-2048:]:
         return f"il PDF scaricato e' incompleto ({len(data)} byte)"
@@ -408,6 +408,15 @@ def segna_letto(archivio, doc):
         archivio.scrivi("cfd_stato/letti", {"chiavi": chiavi[-300:]})
 
 
+def stesso_documento(da_verificare, nome):
+    """True se il documento «da verificare» e' quello indicato (stesso tipo, numero e aggiornamento), anche se la Regione ne ha cambiato il link."""
+    def chiave(t):
+        agg = re.search(r"\bagg\.?\s*0*(\d+)", t or "", re.I)
+        return _numero_doc(t), bool(re.search(r"avviso", t or "", re.I)), agg.group(1) if agg else None
+    vecchio = (da_verificare or {}).get("documento")
+    return bool(vecchio) and _numero_doc(vecchio) is not None and chiave(vecchio) == chiave(nome)
+
+
 MAX_RILETTURE = 36   # un documento non letto si riprova a ogni controllo, per circa 6 ore
 
 
@@ -431,8 +440,9 @@ def elabora(archivio, url, testo_link, pdf_bytes, invia=None, precedente=None):
     except Exception as e:          # qualsiasi problema = "da verificare", mai verde
         archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "errore", "errore": str(e), "elaborato": ora,
                                                      "tentativi": int(precedente.get("tentativi", 1)) + 1 if precedente else 1})
+        gia_segnalato = stesso_documento((archivio.leggi("cfd_stato/monitor") or {}).get("daVerificare"), testo_link)
         archivio.scrivi("cfd_stato/monitor", {"daVerificare": {"url": url, "documento": testo_link, "motivo": str(e), "quando": ora}})
-        if not precedente:          # un solo avviso per documento, non uno a ogni rilettura
+        if not precedente and not gia_segnalato:   # un solo avviso per documento: non a ogni rilettura, ne' se cambia solo il link
             invia(f"⚠️ Monitoraggio allerte: non riesco a leggere con certezza \"{testo_link}\".\nMotivo: {e}\nRiprovo a ogni controllo. Intanto verifica a mano: {url}")
         print("DA VERIFICARE:", url, e)
         return False
@@ -447,11 +457,7 @@ def elabora(archivio, url, testo_link, pdf_bytes, invia=None, precedente=None):
                 archivio.scrivi("cfd_stato/monitor", {"daVerificare": None})
             print("Riletto ma superato da un documento piu' recente:", testo_link)
             return False
-    registra_documento(archivio, doc_id, url, url, doc, invia, "PDF")
-    if precedente:                  # chiude l'avviso «non riesco a leggere»
-        invia(f"✅ Monitoraggio allerte: ora ho letto \"{testo_link}\".\nZona {ZONA} - {NOME_ZONA} ({COMUNE})\n"
-              + "\n".join(f"{g['giorno']} ({data_con_giorno(g['data'])}): {g['livello']}" for g in doc["giorni"]) + f"\n{url}")
-    return True
+    return registra_documento(archivio, doc_id, url, url, doc, invia, "PDF")
 
 
 def registra_documento(archivio, doc_id, url_doc, url_umano, doc, invia, formato):
@@ -480,6 +486,9 @@ def registra_documento(archivio, doc_id, url_doc, url_umano, doc, invia, formato
         archivio.aggiungi("allerte_cfd_veneto", rec)
     archivio.scrivi("cfd_stato/notifiche", {"firme": firme})
     archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url_doc, "stato": "ok", "numero": doc["numero"], "tipo": doc["tipo"], "emissione": emis, "elaborato": ora, "formato": formato})
+    if stesso_documento((archivio.leggi("cfd_stato/monitor") or {}).get("daVerificare"), nome):   # chiude l'avviso «non riesco a leggere»
+        invia(f"✅ Monitoraggio allerte: ora ho letto \"{nome}\".\nZona {ZONA} - {NOME_ZONA} ({COMUNE})\n"
+              + "\n".join(f"{g['giorno']} ({data_con_giorno(g['data'])}): {g['livello']}" for g in doc["giorni"]) + f"\n{url_umano}")
     archivio.scrivi("cfd_stato/monitor", {"daVerificare": None, "ultimoDocumento": nome, "ultimoDocumentoUrl": url_umano, "ultimaEmissione": emis})
     segna_letto(archivio, doc)
     print("Elaborato:", nome, f"[{formato}]", [(g["giorno"], g["data"], g["livello"]) for g in doc["giorni"]])

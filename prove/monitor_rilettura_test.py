@@ -53,6 +53,12 @@ n, msgs, _ = giro(A, BUONO)
 ok(n == 1 and len(msgs) == 1 and "ora ho letto" in msgs[0] and "GIALLA" in msgs[0] and A.doc["cfd_stato/monitor"]["daVerificare"] is None, "poi buono: letto, avviso chiuso con il livello")
 ok(giro(A, BUONO)[1:] == ([], 0), "gia' letto: non si riscarica")
 
+# caso reale del 2/1/2027: primo link chiuso (pagina di accesso), poi lo stesso avviso pubblicato con un altro link
+A = m.ArchivioMemoria(); giro(A, WEB); PAGINA = PAGINA.replace("14457793", "14461444")
+n, msgs, _ = giro(A, WEB); ok(not msgs, "link nuovo ancora rotto: nessun secondo avviso")
+n, msgs, _ = giro(A, BUONO); ok(n == 1 and len(msgs) == 1 and "ora ho letto" in msgs[0], "stesso avviso con link nuovo: letto e avviso chiuso")
+PAGINA = PAGINA.replace("14461444", "14457793")
+
 A = m.ArchivioMemoria(); m_id = m.hashlib.sha1(URL.encode()).hexdigest()[:20]
 A.scrivi(f"cfd_documenti/{m_id}", {"url": URL, "stato": "errore"})   # registrazione fatta prima di questa versione
 ok(giro(A, BUONO)[0] == 1, "errore registrato dalla versione precedente: si rilegge")
