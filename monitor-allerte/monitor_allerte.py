@@ -433,6 +433,8 @@ def elabora(archivio, url, testo_link, pdf_bytes, invia=None, precedente=None):
             raise ErroreLettura(problema_file(pdf_bytes) or f"{type(e).__name__}: {e}")
         if precedente and not doc["emissione"]:
             raise ErroreLettura("data di emissione non leggibile")
+        if aggiornamento_da_testo(testo_link):
+            doc["aggiornamento"] = aggiornamento_da_testo(testo_link)
     except DocumentoNonAllerta as e:
         archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": url, "stato": "ok", "nota": str(e), "elaborato": ora})
         print("Documento ignorato (non e' un'allerta):", testo_link, "-", e)
@@ -549,7 +551,7 @@ def leggi_json(dati):
             raise ErroreLettura("allerta di oggi non trovata")
         emissione = datetime.strptime(f"{g['data_compilazione']} {g['ora_compilazione']}", "%d/%m/%Y %H:%M:%S").replace(tzinfo=TZ)
         note_rischi = {k: testo_pulito(note.get(c)) for c, k in NOTE_RISCHI.items() if testo_pulito(note.get(c))}
-        return {"tipo": "Avviso" if "AVVISO" in intest else "Bollettino", "numero": str(g["num_boll"]).strip(),
+        return {"tipo": "Avviso" if "AVVISO" in intest else "Bollettino", "numero": numero_senza_zeri(g["num_boll"]),
                 "aggiornamento": str(g.get("aggiornamento", "00")).strip() or "00", "emissione": emissione, "giorni": giorni,
                 "fenomeni": testo_pulito(note.get("fenomeni_previsti")), "tendenza": testo_pulito(note.get("tendenza")),
                 "allertaPrevista": testo_pulito(note.get("allerta_prevista")), "noteRischi": note_rischi}
@@ -557,6 +559,17 @@ def leggi_json(dati):
         raise
     except Exception as e:
         raise ErroreLettura(f"JSON non leggibile: {type(e).__name__}: {e}")
+
+
+def numero_senza_zeri(n):
+    """'002/2027' (come lo scrive il JSON) -> '2/2027' (come nel PDF): se no lo stesso documento risulta due volte."""
+    return re.sub(r"^0+(?=\d)", "", str(n).strip())
+
+
+def aggiornamento_da_testo(testo):
+    """'Avviso ... n. 1/2027 agg. 01' -> '01' (stesso formato del JSON); None se il collegamento non parla di aggiornamenti."""
+    m = re.search(r"\bagg\.?\s*(\d+)", testo or "", re.I)
+    return m.group(1).zfill(2) if m else None
 
 
 def _numero_doc(testo):
@@ -641,7 +654,8 @@ def passo_pdf(archivio, invia, prendi, breve=False):
             continue
         m = re.search(r"\bn\.?\s*(\d+/\d{4})", d["testo"])
         tipo = "Avviso" if re.search(r"avviso", d["testo"], re.I) else "Bollettino"
-        if not rielabora and m and any(c.startswith(f"{tipo} {m.group(1)}#") for c in chiavi):
+        agg = aggiornamento_da_testo(d["testo"])   # un aggiornamento e' un documento nuovo: aver letto la prima versione non basta
+        if not rielabora and m and any(c.startswith(f"{tipo} {numero_senza_zeri(m.group(1))}#{agg or ''}") for c in chiavi):
             archivio.scrivi(f"cfd_documenti/{doc_id}", {"url": d["url"], "stato": "ok", "numero": m.group(1), "nota": "gia' letto da un'altra fonte", "elaborato": datetime.now(TZ).isoformat()})
             continue
         letto = elabora(archivio, d["url"], d["testo"], scarica_pdf(prendi, d["url"], 3 if breve else 6), invia, visto)

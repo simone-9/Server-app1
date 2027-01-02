@@ -68,6 +68,14 @@ A.scrivi("cfd_stato/monitor", {"ultimaEmissione": "2027-01-02T14:00:00+01:00", "
 n, msgs, _ = giro(A, BUONO)
 ok(n == 0 and not msgs and not A.liste and A.doc["cfd_stato/monitor"]["ultimoDocumento"] == "Bollettino 3" and A.doc["cfd_stato/monitor"]["daVerificare"] is None, "superato da un documento piu' recente: non riscrive i livelli")
 
+# lo stesso documento da JSON ("002/2027") e da PDF ("2/2027") si registra una volta sola; un aggiornamento invece e' un documento nuovo
+ok(m.numero_senza_zeri("002/2027") == "2/2027" and m.numero_senza_zeri("100/2027") == "100/2027", "numero del JSON senza zeri davanti")
+A = m.ArchivioMemoria(); A.scrivi("cfd_stato/letti", {"chiavi": ["Avviso 2/2027#00"]})
+ok(giro(A, BUONO)[0] == 0 and not A.liste, "gia' letto dal JSON: il PDF non crea un doppione")
+PAGINA = PAGINA.replace("2/2027", "2/2027 agg. 01").replace("2faea354", "agg01")
+ok(giro(A, BUONO)[0] == 1 and "Avviso 2/2027#01" in A.doc["cfd_stato/letti"]["chiavi"], "aggiornamento 01 pubblicato solo in PDF: letto")
+PAGINA = PAGINA.replace("2/2027 agg. 01", "2/2027").replace("agg01", "2faea354")
+
 A = m.ArchivioMemoria(); giro(A, WEB)
 A.scrivi(f"cfd_documenti/{m_id}", {"tentativi": m.MAX_RILETTURE})
 ok(giro(A, BUONO)[2] == 0, "dopo troppe riletture si smette")

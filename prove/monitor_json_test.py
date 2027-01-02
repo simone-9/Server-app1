@@ -30,6 +30,9 @@ ok(all(g["livello"] == "VERDE" for g in r["giorni"]) and r["giorni"][0]["data"] 
 ok("perturbazione" in r["tendenza"] and "assenza" in r["fenomeni"], "tendenza e fenomeni letti")
 ok(r["emissione"].strftime("%d/%m/%Y %H:%M") == "23/11/2026 10:41", "data di emissione")
 
+zeri = copy.deepcopy(REALE); zeri["dati_generali"]["num_boll"] = "002/2027"
+ok(m.leggi_json(zeri)["numero"] == "2/2027", "numero con zeri davanti normalizzato")
+
 # 2) arancione per idrogeologico domani
 arancio = con_livello(REALE, "domani", "IDROGEOLOGICO", 3, "ARANCIONE")
 r = m.leggi_json(arancio)
